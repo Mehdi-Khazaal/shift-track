@@ -1689,12 +1689,17 @@ async function saveLoc(){
   closeLocModal(); await loadAll(); showToast('Location saved');
 }
 
+// The server refuses to delete a house that still has shifts, regular
+// schedules, open shifts, swaps or pulls (deleting would erase them), and
+// says what is left; that message is shown in full here.
 async function deleteLoc(){
   const id=document.getElementById('loc-edit-id').value;
-  if(!confirm('Delete this location? Shifts using it will lose their rate.')) return;
+  const name=document.getElementById('loc-name').value.trim()||'this location';
+  if(!confirm(`Delete ${name} permanently?\n\nThis can't be undone. A house that still has shifts or schedules won't be deleted, so nothing is erased by accident.`)) return;
   const res=await apiFetch(`/api/locations/${id}`,{method:'DELETE'});
   if(res?.ok){ closeLocModal(); await loadAll(); showToast('Location deleted'); }
-  else showToast('Failed to delete',true);
+  else if(res?.in_use) alert(res.error);
+  else showToast(res?.error||'Failed to delete',true);
 }
 
 // ── REGION MODAL ──────────────────────────────────────────────

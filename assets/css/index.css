@@ -778,3 +778,30 @@ body::before{display:none;}
 #holiday-banner .hb-detail{font-size:11px;font-family:var(--mono);color:var(--muted);margin-top:2px;}
 #holiday-banner .hb-mine{font-size:11px;font-family:var(--mono);color:#f472b6;margin-top:3px;}
 #holiday-banner .hb-close{background:none;border:none;color:var(--dim);font-size:15px;cursor:pointer;padding:4px 6px;line-height:1;flex-shrink:0;}
+
+/* ── Pay periods on the Schedule calendar: every 2-week period framed, colours
+      alternating (teal / purple), the current one glowing. Kept last so it
+      wins over the older month-grid rules above. ── */
+.cal-month-grid{display:flex;flex-direction:column;gap:8px;}
+.cal-pp-days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;}
+.cal-pp{border:1.5px solid;border-radius:12px;padding:0 4px 4px;}
+.cal-pp.pp-a{border-color:rgba(45,212,191,.35);}
+.cal-pp.pp-b{border-color:rgba(167,139,250,.4);}
+.cal-pp.pp-now.pp-a{border-color:#2dd4bf;box-shadow:0 0 0 1px rgba(45,212,191,.22),0 0 18px rgba(45,212,191,.26);}
+.cal-pp.pp-now.pp-b{border-color:#a78bfa;box-shadow:0 0 0 1px rgba(167,139,250,.24),0 0 18px rgba(167,139,250,.3);}
+.cal-pp-title{display:flex;align-items:center;gap:6px;padding:5px 4px 4px;font-size:10px;font-family:var(--mono);letter-spacing:.4px;opacity:.85;}
+.cal-pp.pp-now .cal-pp-title{opacity:1;font-weight:600;}
+.pp-a .cal-pp-title,.cal-pp-weekline.pp-a{color:#2dd4bf;}
+.pp-b .cal-pp-title,.cal-pp-weekline.pp-b{color:#a78bfa;}
+.cal-pp-now{padding:1px 6px;border-radius:999px;font-size:9px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#0b0c0d;}
+.pp-a .cal-pp-now{background:#2dd4bf;}
+.pp-b .cal-pp-now{background:#a78bfa;}
+/* Day-of-week header lines up with the days inside the frames:
+   12px page padding + 1.5px frame + 4px frame padding. */
+.cal-dow-row{padding-left:17.5px;padding-right:17.5px;gap:4px;}
+/* Week view: a matching line above the week. */
+.cal-pp-weekline{display:flex;align-items:center;gap:6px;margin:4px 12px 6px;padding:6px 10px;border:1.5px solid;border-radius:10px;font-size:11px;font-family:var(--mono);}
+.cal-pp-weekline.pp-a{border-color:rgba(45,212,191,.35);}
+.cal-pp-weekline.pp-b{border-color:rgba(167,139,250,.4);}
+.cal-pp-weekline.pp-now.pp-a{border-color:#2dd4bf;box-shadow:0 0 14px rgba(45,212,191,.22);}
+.cal-pp-weekline.pp-now.pp-b{border-color:#a78bfa;box-shadow:0 0 14px rgba(167,139,250,.26);}

@@ -145,12 +145,58 @@ router.put('/:id', auth, adminOnly, async (req, res) => {
 });
 
 // DELETE /api/locations/:id
+// Deleting a house used to erase everything at it: the schema deletes its
+// shifts, regular schedule rows, open shifts, swaps and pulls along with it
+// (ON DELETE CASCADE), while the admin was told shifts would only "lose their
+// rate". Now a house that still has any of those is refused, with the counts,
+// so real history can never be wiped by one click. Empty houses still delete.
+// A house that is only where a shift was pulled FROM counts as in use too:
+// deleting it would blank the pull's origin and break "undo pull".
+const IN_USE_SQL = `
+  SELECT
+    (SELECT COUNT(*) FROM shifts        WHERE location_id = $1)::int AS shifts,
+    (SELECT COUNT(*) FROM base_schedule WHERE location_id = $1)::int AS schedule,
+    (SELECT COUNT(*) FROM open_shifts   WHERE location_id = $1)::int AS open_shifts,
+    (SELECT COUNT(*) FROM shift_swaps   WHERE initiator_location_id = $1 OR target_location_id = $1)::int AS swaps,
+    (SELECT COUNT(*) FROM shift_pulls   WHERE to_location_id = $1 OR from_location_id = $1)::int
+      + (SELECT COUNT(*) FROM shifts    WHERE pulled_from_location_id = $1
+           AND id NOT IN (SELECT shift_id FROM shift_pulls WHERE shift_id IS NOT NULL))::int AS pulls`;
+
+function inUseMessage(name, c) {
+  const parts = [
+    [c.shifts, 'logged shift'], [c.schedule, 'regular schedule entry', 'regular schedule entries'],
+    [c.open_shifts, 'open shift'], [c.swaps, 'shift swap'], [c.pulls, 'pull'],
+  ].filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : (many || one + 's')}`);
+  return `Can't delete ${name}: it still has ${parts.join(', ')}. Deleting it would erase them. `
+    + 'Edit the house instead, or move them to another house first.';
+}
+
 router.delete('/:id', auth, adminOnly, async (req, res) => {
+  const client = await db.connect();
   try {
-    await db.query('DELETE FROM locations WHERE id=$1', [req.params.id]);
+    await client.query('BEGIN');
+    // Lock the house first. A shift (or anything else) being added at this
+    // house right now needs a share lock on this row, so it either finished
+    // before (and the counts below see it) or waits until we are done. Without
+    // the lock, a shift saved at the same moment could be missed and erased.
+    const loc = await client.query('SELECT name FROM locations WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!loc.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'Location not found' });
+    }
+    const counts = (await client.query(IN_USE_SQL, [req.params.id])).rows[0];
+    if (Object.values(counts).some(n => n > 0)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ ok: false, error: inUseMessage(loc.rows[0].name, counts), in_use: counts });
+    }
+    await client.query('DELETE FROM locations WHERE id=$1', [req.params.id]);
+    await client.query('COMMIT');
     res.json({ ok: true });
   } catch(err) {
+    await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ ok: false, error: 'Server error' });
+  } finally {
+    client.release();
   }
 });
 

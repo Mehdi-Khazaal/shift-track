@@ -1660,7 +1660,7 @@ function renderCalMonth(){
   }
 
   const grid = document.getElementById('cal-month-grid');
-  grid.innerHTML = cells.map(({date,otherMonth})=>{
+  const cellHTML = ({date,otherMonth})=>{
     const ymd = toYMD(date);
     const isToday = toYMD(date)===toYMD(today);
     const isSelected = ymd===calSelectedDate;
@@ -1683,7 +1683,68 @@ function renderCalMonth(){
       ${unavail.length?'<div class="unavail-stripe"></div>':''}
       ${timelineHTML}
     </div>`;
+  };
+
+  // Pay periods: two weeks, and like the calendar rows they start on a Sunday,
+  // so each period is exactly two rows (one when the month cuts it). Each is
+  // framed, colours alternating period by period, and the current one glows.
+  const rows = [];
+  for(let i=0;i<cells.length;i+=7) rows.push(cells.slice(i,i+7));
+  if(!payPeriodsAlignWithWeeks()){
+    // An anchor that is not a Sunday would split rows between periods: no frames.
+    grid.innerHTML = `<div class="cal-pp-days">${cells.map(cellHTML).join('')}</div>`;
+    return;
+  }
+  const nowIdx = payPeriodIndexOf(today);
+  const blocks = [];
+  for(const row of rows){
+    const idx = payPeriodIndexOf(row[0].date);
+    const last = blocks[blocks.length-1];
+    if(last && last.idx===idx) last.rows.push(row); else blocks.push({ idx, rows:[row] });
+  }
+  grid.innerHTML = blocks.map(b=>{
+    const { start, end } = payPeriodByIndex(b.idx);
+    const now = b.idx===nowIdx;
+    return `<div class="cal-pp ${ppColorClass(b.idx)}${now?' pp-now':''}">
+      <div class="cal-pp-title">${now?'<span class="cal-pp-now">Now</span>':''}<span>${escapeHtml(ppRangeLabel(start,end))}</span></div>
+      <div class="cal-pp-days">${b.rows.flat().map(cellHTML).join('')}</div>
+    </div>`;
   }).join('');
+}
+
+// ── Pay period helpers for the calendar frames ──
+// Index of the pay period a date falls in (0 = the one starting on the anchor;
+// negative before it).
+function payPeriodIndexOf(d){
+  const anchor = new Date(getSettings().ppAnchor+'T00:00:00');
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.floor(Math.round((day-anchor)/86400000)/14);
+}
+function payPeriodByIndex(i){
+  const anchor = new Date(getSettings().ppAnchor+'T00:00:00');
+  const start = new Date(anchor); start.setDate(anchor.getDate()+i*14);
+  const end = new Date(start); end.setDate(start.getDate()+13);
+  return { start, end };
+}
+function payPeriodsAlignWithWeeks(){
+  return new Date(getSettings().ppAnchor+'T00:00:00').getDay()===0;
+}
+// Colours alternate by period, so a period keeps its colour from month to month.
+function ppColorClass(idx){ return ((idx%2)+2)%2 ? 'pp-b' : 'pp-a'; }
+// "Nov 15 – 28", "Nov 29 – Dec 12"
+function ppRangeLabel(s,e){
+  const m = d=>d.toLocaleDateString('en-US',{month:'short'});
+  return m(s)===m(e) ? `${m(s)} ${s.getDate()} – ${e.getDate()}` : `${m(s)} ${s.getDate()} – ${m(e)} ${e.getDate()}`;
+}
+// Week view: "Pay period Nov 15 – 28 · week 2 of 2", in that period's colour.
+function ppWeekLineHTML(sunday){
+  if(!payPeriodsAlignWithWeeks()) return '';
+  const idx = payPeriodIndexOf(sunday);
+  const { start, end } = payPeriodByIndex(idx);
+  const today = new Date(); today.setHours(0,0,0,0);
+  const wk = Math.round((new Date(sunday.getFullYear(),sunday.getMonth(),sunday.getDate())-start)/86400000)>=7 ? 2 : 1;
+  const now = idx===payPeriodIndexOf(today);
+  return `<div class="cal-pp-weekline ${ppColorClass(idx)}${now?' pp-now':''}">${now?'<span class="cal-pp-now">Now</span>':''}<span>Pay period ${escapeHtml(ppRangeLabel(start,end))} · week ${wk} of 2</span></div>`;
 }
 
 function renderCalWeek(){
@@ -1725,7 +1786,7 @@ function renderCalWeek(){
     const addBtn = `<div class="cal-add-pill" onclick="event.stopPropagation();openAddShiftForDateStr('${ymd}')">+ add</div>`;
     const hol = Holidays.holidayOn(ymd);
     const holChip = hol ? `<div class="cal-holiday-chip">★ ${escapeHtml(hol.name)} · 1.5×</div>` : '';
-    return `<div class="cal-week-row${isToday?' today':''}${ymd===calSelectedDate?' selected':''}" onclick="selectCalendarDay('${ymd}')">
+    return `${i===0?ppWeekLineHTML(d):''}<div class="cal-week-row${isToday?' today':''}${ymd===calSelectedDate?' selected':''}" onclick="selectCalendarDay('${ymd}')">
       <div class="cal-week-day-label${isToday?' today':''}">
         <div class="wd">${DAY_SHORT[i]}</div>
         <div class="dn">${d.getDate()}</div>
