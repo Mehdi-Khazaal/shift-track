@@ -254,6 +254,33 @@ tbody tr{animation:rowIn .2s ease both;}
 .addr-sugg-item:hover{background:var(--bg3);}
 .addr-sugg-main{font-size:13px;font-weight:600;color:var(--text);}
 .addr-sugg-sub{font-size:11px;font-family:var(--mono);color:var(--muted);margin-top:2px;}
+.addr-sugg-credit{padding:5px 13px;font-size:9px;font-family:var(--mono);color:var(--dim);border-top:1px solid var(--border);}
+.addr-sugg-empty{padding:10px 13px;font-size:12px;color:var(--muted);}
+.addr-input-row{display:flex;gap:6px;}
+.addr-input-row input{flex:1;min-width:0;}
+
+/* ── House map pin in the location form (Leaflet) ── */
+.loc-map-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;}
+.loc-map-hint{font-size:11px;font-family:var(--mono);color:var(--muted);}
+.loc-map-hint.warn{color:var(--orange);}
+/* The map makes the location form taller than a phone screen: let it scroll
+   inside the screen so Save and Cancel are always reachable. */
+#loc-modal .modal{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;}
+@media(max-height:720px){ .loc-map{height:180px !important;} }
+/* position + z-index keep Leaflet's layers below the address suggestions */
+.loc-map{position:relative;z-index:0;height:230px;border-radius:var(--radius-sm);border:1px solid var(--border2);overflow:hidden;background:var(--bg3);}
+.loc-pin{background:none;border:none;}
+.loc-pin span{display:block;width:22px;height:22px;margin:0 2px;border-radius:50% 50% 50% 0;background:#ff5f6d;border:2px solid #fff;transform:rotate(-45deg);box-shadow:0 2px 6px rgba(0,0,0,.45);}
+
+/* ── Drive times between houses (routes/travel.js) ── */
+.travel-bar{align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:4px 0 8px;padding:9px 12px;background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);}
+.travel-bar-txt{font-size:12px;color:var(--muted);}
+.travel-bar-txt b{color:var(--text);}
+.travel-bar .warn{color:var(--orange);}
+.loc-travel{margin-top:6px;font-size:11px;font-family:var(--mono);color:var(--muted);}
+.loc-travel.ok{color:var(--muted);}
+.loc-travel.warn{color:var(--orange);}
+.loc-travel button{background:none;border:none;padding:0;color:var(--accent);font:inherit;cursor:pointer;text-decoration:underline;}
 
 @media(max-width:640px){
   .top-bar{padding:14px 16px;}

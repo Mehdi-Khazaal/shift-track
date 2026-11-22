@@ -65,6 +65,7 @@ function doLogout(force=false){
   clearAuth();
   cache.locations=[]; cache.shifts=[]; cache.base=[]; cache.settings=null; cache.suppressedBases=[]; cache.loaded=false; cache.allShiftsLoaded=false;
   swapsData=[];
+  travel=null; // drive times can be limited to some people; never carry them over
   document.getElementById('login-screen').classList.remove('hidden');
   document.getElementById('login-email').value='';
   document.getElementById('login-password').value='';
@@ -106,6 +107,34 @@ const DEFAULT_ANCHOR = '2026-03-22';
 //  We keep an in-memory cache so renders are instant.
 // ═══════════════════════════════════════
 const cache = { locations:[], shifts:[], base:[], settings:null, unavailability:[], suppressedBases:[], loaded:false, allShiftsLoaded:false };
+
+// Drive times between houses (GET /api/travel/times), fetched after the main
+// load. Optional: while it is null (feature off, not loaded, or failed) no
+// drive times render and everything else works exactly as before.
+let travel = null; // { index: Map(locationId -> row), minutes: number[][], attribution }
+async function loadTravelTimes(){
+  const token = getToken();
+  let res;
+  try{ res = await apiFetch('/api/travel/times'); }
+  catch(e){ return; }        // network trouble: keep whatever we already have
+  if(getToken() !== token) return; // signed out (or someone else signed in) meanwhile
+  if(!res?.ok) return;
+  const next = res.enabled && Array.isArray(res.ids) && Array.isArray(res.minutes)
+    ? { index:new Map(res.ids.map((id,i)=>[id,i])), minutes:res.minutes, attribution:res.attribution||'' }
+    : null;                  // switched off on the server
+  if(!next && !travel) return;
+  travel = next;
+  renderDash();
+  renderShiftActionInbox();
+  renderSettings();
+}
+function driveMinutes(fromId, toId){
+  if(!travel) return null;
+  const i = travel.index.get(fromId), j = travel.index.get(toId);
+  if(i==null || j==null) return null;
+  const m = travel.minutes[i]?.[j];
+  return typeof m==='number' ? m : null;
+}
 
 function getLocations(){ return cache.locations; }
 function getShifts()   { return cache.shifts;    }
@@ -153,6 +182,7 @@ async function loadAllData(attempt=1){
     renderCalendar();
     loadSwaps();
     startLiveTicker();
+    loadTravelTimes();
   } catch(e) {
     console.error('Failed to load data (attempt '+attempt+'):', e);
     if(attempt < MAX){
@@ -976,7 +1006,10 @@ function renderDash(){
   }
   // Back-to-back shifts at the same house show as one combined card (display
   // only). Each breakdown row is already priced, so every part is its own row.
-  listEl.innerHTML=DisplayBlocks.build(breakdown).map(b=>blockHTML(b,{bdFor:p=>p})).join('');
+  // Going straight on to another house adds a drive-time line between cards.
+  const dashBlocks=DisplayBlocks.build(breakdown);
+  const dashLinks=travelLinksFor(dashBlocks);
+  listEl.innerHTML=dashBlocks.map((b,i)=>(dashLinks.has(i)?travelLinkHTML(dashLinks.get(i)):'')+blockHTML(b,{bdFor:p=>p})).join('');
 }
 
 // ═══════════════════════════════════════
@@ -1116,23 +1149,31 @@ function renderShiftActionInbox(){
   // recognised, so its later parts are not listed as upcoming. Shifts that have
   // started are dropped BEFORE taking three (it used to be after, so a finished
   // morning shift could push a real upcoming one off the list).
+  // Drive-time links are worked out on the full list first, so a shift right
+  // after one already under way still gets its "from House A" line.
   const yest=new Date(now); yest.setDate(yest.getDate()-1);
-  DisplayBlocks.build(getShiftsForDateRange(yest, 3))
-    .filter(b=>{
+  const upBlocks=DisplayBlocks.build(getShiftsForDateRange(yest, 3));
+  const upLinks=travelLinksFor(upBlocks);
+  upBlocks
+    .map((b,i)=>({b,link:upLinks.get(i)}))
+    .filter(({b})=>{
       const start=new Date(`${b.date}T${b.start}:00`).getTime();
       return start>=now.getTime() && start<=now.getTime()+172800000 && !getLeaveForDate(b.date).length;
     })
     .slice(0,3)
-    .forEach(b=>{
+    .forEach(({b,link})=>{
       const loc=getLocById(b.locationId);
       const endY=DisplayBlocks.endDate(b);
       const end=endY!==b.date
         ?`${new Date(endY+'T12:00:00').toLocaleDateString('en-US',{weekday:'short'})} ${fmtTime(b.end)}`
         :fmtTime(b.end);
       const count=b.combined?` · ${b.parts.length} shifts`:'';
+      const drive=link
+        ?`<div class="inbox-travel${link.kind!=='ok'?' tight':''}">🚗 About ${link.driveMin} min from ${escapeHtml(getLocById(link.fromLocationId)?.name||'your last house')}${link.kind==='touch'?' · no gap between shifts':link.kind==='tight'?` · ${TravelLinks.formatGap(link.gapMin)} between shifts`:''}</div>`
+        :'';
       items.push(`<div class="inbox-item">
         <div class="inbox-icon soon">UP</div>
-        <div class="inbox-main"><div class="inbox-title">Upcoming shift</div><div class="inbox-detail">${fmtD(b.date)} · ${loc?.name||'Unknown'} · ${fmtTime(b.start)}-${end}${count}</div></div>
+        <div class="inbox-main"><div class="inbox-title">Upcoming shift</div><div class="inbox-detail">${fmtD(b.date)} · ${loc?.name||'Unknown'} · ${fmtTime(b.start)}-${end}${count}</div>${drive}</div>
         <div class="inbox-actions"><button class="btn btn-ghost btn-sm" onclick="openDaySheet('${b.date}')">View</button></div>
       </div>`);
     });
@@ -1191,6 +1232,38 @@ function toggleBlock(domId){
   const open=!openBlocks.has(domId);
   if(open) openBlocks.add(domId); else openBlocks.delete(domId);
   document.querySelectorAll(`.shift-block[data-block="${domId}"]`).forEach(el=>el.classList.toggle('open',open));
+}
+
+// ── Drive time between back-to-back shifts at different houses (display only) ──
+// See assets/js/travel-links.js for the rules. Returns an empty Map while drive
+// times are unavailable, so callers render exactly what they did before.
+function travelLinksFor(blocks){
+  if(!travel || typeof TravelLinks==='undefined') return new Map();
+  // Leave on either day makes it unclear which shift still happens: no line.
+  const onLeave=b=>b.parts.some(p=>getLeaveForDate(p.date).length>0);
+  return TravelLinks.links(blocks, driveMinutes, { skip:onLeave });
+}
+
+// "🚗 About 20 min drive · House A → House B" with the gap underneath.
+// Amber when there is less time between the shifts than the drive takes.
+// Neutral wording on purpose: the estimate has no traffic in it, and the
+// employee may have an arrangement with the house.
+function travelLinkHTML(link){
+  const from=getLocById(link.fromLocationId), to=getLocById(link.toLocationId);
+  const gap=link.kind==='touch'
+    ?`Shifts touch at ${fmtTime(link.to.start)}`
+    :`${TravelLinks.formatGap(link.gapMin)} between shifts`;
+  const started=new Date(`${link.to.date}T${link.to.start}:00`).getTime()<=Date.now();
+  const tap=to?.address
+    ?` role="button" data-addr="${escapeHtml(to.address)}" onclick="event.stopPropagation();openMapAddress(this.dataset.addr)" title="Directions to ${escapeHtml(to.name)}"`
+    :'';
+  return `<div class="travel-link${link.kind!=='ok'?' tight':''}${started?' done':''}"${tap}>
+    <span class="travel-ico">🚗</span>
+    <div class="travel-body">
+      <div class="travel-main">About ${link.driveMin} min drive <span class="travel-route">· ${escapeHtml(from?.name||'?')} → ${escapeHtml(to?.name||'?')}</span></div>
+      <div class="travel-sub">${gap}</div>
+    </div>
+  </div>`;
 }
 
 //  opts.bdFor(part)        priced pay-engine row for a part (or undefined)
@@ -1404,7 +1477,7 @@ function renderSettings(){
       </div>
       ${l.specialistName?`<div style="display:flex;align-items:center;gap:6px;padding:6px 14px 10px 38px;font-size:11px;font-family:var(--mono);color:var(--muted)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px;flex-shrink:0"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>Specialist: <span style="color:var(--text);font-weight:600">${l.specialistName}</span></div>`:''}
     </div>`;
-  }).join('');
+  }).join('') + (travel?.attribution ? `<div class="travel-credit">${escapeHtml(travel.attribution)}</div>` : '');
 }
 
 function renderSettingsProfile(){
@@ -1763,9 +1836,14 @@ function openDaySheet(dateStr){
       ...shifts,
       ...getShiftsForDate(PayEngine.addDays(dateStr,1)),
     ];
-    listEl.innerHTML = unavailHTML + DisplayBlocks.build(windowParts)
-      .filter(b=>b.parts.some(p=>p.date===dateStr))
-      .map(b=>blockHTML(b,{bdFor, continuesFrom:b.date<dateStr}))
+    // Drive-time lines come from the whole window, so the drive into this
+    // day's first shift shows even when the shift before it was yesterday.
+    const dayBlocksAll = DisplayBlocks.build(windowParts);
+    const dayLinks = travelLinksFor(dayBlocksAll);
+    listEl.innerHTML = unavailHTML + dayBlocksAll
+      .map((b,i)=>({b,link:dayLinks.get(i)}))
+      .filter(({b})=>b.parts.some(p=>p.date===dateStr))
+      .map(({b,link})=>(link?travelLinkHTML(link):'') + blockHTML(b,{bdFor, continuesFrom:b.date<dateStr}))
       .join('');
 
     // Summary — use effective hours/pay from breakdown (call-offs already deducted)

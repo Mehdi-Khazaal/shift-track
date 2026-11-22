@@ -34,12 +34,14 @@ async function waitForHealth(timeoutMs = 30000) {
   throw new Error(`API never became healthy on ${BASE} — last: ${lastErr}`);
 }
 
-async function startServer() {
+// extraEnv overrides .env.test for this server only (a variable already in the
+// environment wins over --env-file), e.g. to point it at a fake service.
+async function startServer(extraEnv = {}) {
   if (child) return;
   child = spawn(
     process.execPath,
     ['--env-file=' + ENV_FILE, path.join(API_ROOT, 'server.js')],
-    { cwd: API_ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
+    { cwd: API_ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...extraEnv } }
   );
   // Keep server output out of the test report unless something goes wrong.
   const log = [];

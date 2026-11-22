@@ -5,6 +5,7 @@ const { payWeekOf, DEFAULT_ANCHOR } = require('./utils/ppAnchor');
 const { getPtoAnnualHours, availableHours } = require('./routes/leave');
 const { reminderKey, claimReminder, releaseReminder, pushToSubs, logNotification } = require('./utils/push');
 const { continuesStretch } = require('./utils/reminderRules');
+const travelJob = require('./utils/travelJob');
 
 function groupBy(arr, key) {
   return arr.reduce((acc, item) => {
@@ -271,6 +272,19 @@ cron.schedule('20 0 * * *', async () => {
     console.error('[scheduler] Reminder ledger prune error:', err.message);
   }
 });
+
+// -- Drive times between houses (utils/travelJob.js) ----------------------------
+// Once the database is migrated after start (checked every minute, for up to
+// half an hour, since the database can come up late), then nightly at 03:40
+// UTC: look up any house address or drive time still missing. Does nothing
+// when nothing is missing, and nothing at all unless TRAVEL_PROVIDER is set.
+let travelStartupTries = 0;
+const travelStartup = setInterval(() => {
+  if (db.dbStatus.migrated) { clearInterval(travelStartup); travelJob.kick('startup'); }
+  else if (++travelStartupTries >= 30) clearInterval(travelStartup);
+}, 60 * 1000);
+travelStartup.unref();
+cron.schedule('40 3 * * *', () => travelJob.kick('nightly'));
 
 // -- Daily at 00:05 - PTO accrual + anniversary processing --------------------
 cron.schedule('5 0 * * *', async () => {

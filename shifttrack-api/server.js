@@ -49,6 +49,7 @@ app.use('/api/open-shifts',    require('./routes/openShifts'));
 app.use('/api/shift-swaps',   require('./routes/swaps'));
 app.use('/api/leave',         require('./routes/leave'));
 app.use('/api/pulls',         require('./routes/pulls'));
+app.use('/api/travel',        require('./routes/travel'));
 
 // Asks the database right now. The startup flag alone said only whether the
 // first connection attempt worked, which can be wrong hours later in either

@@ -409,6 +409,32 @@ async function migrate() {
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS work_type TEXT NOT NULL DEFAULT 'regular'`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''`);
 
+    // Drive times between houses (utils/travelJob.js). lat/lng are the map
+    // point for `address`; geo_address records WHICH address text they belong
+    // to, so an edited address is never paired with the old point.
+    //   geo_status: 'ok' | 'not_found' | 'error' | NULL (not looked up yet)
+    //   geo_source: 'picked' (admin chose it from the list) | 'auto'
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS geo_address TEXT`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS geo_label TEXT`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS geo_status TEXT`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS geo_source TEXT`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS geo_at TIMESTAMPTZ`);
+    // Keyed by map point ("lat,lng"), not by location: two location records in
+    // the same building share a point, and a row stays correct for as long as
+    // both points exist. Rows for points no longer in use are pruned.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS travel_times (
+        from_key    TEXT NOT NULL,
+        to_key      TEXT NOT NULL,
+        duration_s  INTEGER,
+        distance_m  INTEGER,
+        computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (from_key, to_key)
+      )
+    `);
+
     // -- Indexes on hot query paths -----------------------------------------------
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_shifts_user_id      ON shifts(user_id)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_shifts_user_date     ON shifts(user_id, date)`);

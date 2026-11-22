@@ -163,6 +163,7 @@ async function loadAll(){
     renderLocs();
     renderManageUsers();
     showToast('Ready ✓');
+    loadTravelStatus();
   }catch(e){
     showToast('Failed to load data',true);
   }
@@ -1248,6 +1249,70 @@ async function permanentDeleteUser(id,name){
 // ══════════════════════════════
 //  LOCATIONS
 // ══════════════════════════════
+// ── Drive times between houses (routes/travel.js) ──
+// Optional: while travelStatus is null or disabled, the Locations panel looks
+// exactly as it did before.
+let travelStatus=null;
+async function loadTravelStatus(){
+  try{
+    const r=await apiFetch('/api/travel/status');
+    travelStatus=r?.ok?r:null;
+  }catch(e){ travelStatus=null; }
+  renderTravelBar();
+  renderLocs();
+}
+
+function renderTravelBar(){
+  const el=document.getElementById('travel-bar');
+  if(!el) return;
+  if(!travelStatus?.enabled){ el.style.display='none'; el.innerHTML=''; return; }
+  const usable=allLocs.filter(travelReady).length;
+  const missing=allLocs.filter(l=>l.address&&(!travelReady(l)||l.geo_source==='auto_zip')).length;
+  const who={nobody:'shown to nobody yet (testing)',some:'shown to a few people (testing)',everyone:'shown to everyone'}[travelStatus.showing]||'';
+  el.style.display='flex';
+  el.innerHTML=`<div class="travel-bar-txt">🚗 <b>Drive times</b> · ${usable} houses ready${missing?` · <span class="warn">${missing} need checking</span>`:''} · ${who}</div>
+    <button class="btn btn-ghost btn-xs" onclick="refreshTravel(this)">Refresh</button>`;
+}
+
+async function refreshTravel(btn){
+  btn.disabled=true; btn.textContent='Working…';
+  try{
+    const r=await apiFetch('/api/travel/refresh',{method:'POST',body:{force:true}});
+    if(!r?.ok) showToast(r?.error||'Drive times could not be refreshed',true);
+    else if(r.running) showToast('Still working — check back in a minute');
+    else showToast(`Drive times: ${r.places} houses${r.notFound?`, ${r.notFound} addresses not found`:''}`);
+  }catch(e){ showToast('Drive times could not be refreshed',true); }
+  const lr=await apiFetch('/api/locations').catch(()=>null);
+  if(lr?.ok) allLocs=lr.locations;
+  await loadTravelStatus();
+}
+
+// A house's map point counts only if it was found for its CURRENT address.
+function travelReady(l){
+  return l.geo_status==='ok' && l.lat!=null && l.lng!=null && l.geo_address===l.address;
+}
+
+// Opens the house's map point, so the admin can check the pin is on the house.
+function openMapPin(lat,lng){
+  const ll=`${lat},${lng}`;
+  const ua=navigator.userAgent;
+  const url=/iPad|iPhone|iPod/.test(ua)?`maps://?q=${ll}&ll=${ll}`
+    :/Android/.test(ua)?`geo:${ll}?q=${ll}`
+    :`https://www.google.com/maps/search/?api=1&query=${ll}`;
+  const a=document.createElement('a');
+  a.href=url; a.target='_blank'; a.rel='noopener';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+function travelChipHTML(l){
+  if(!travelStatus?.enabled || !l.address) return '';
+  const pinBtn=`<button onclick="openMapPin(${Number(l.lat)},${Number(l.lng)})">check pin</button>`;
+  if(travelReady(l) && l.geo_source==='auto_zip') return `<div class="loc-travel warn">⚠ Found only without the ZIP code on file. Please ${pinBtn} and the ZIP.</div>`;
+  if(travelReady(l)) return `<div class="loc-travel ok">🚗 Drive times on · ${pinBtn}</div>`;
+  if(l.geo_status==='not_found' && l.geo_address===l.address) return `<div class="loc-travel warn">⚠ Address not found. Edit the house: tap Find, or tap the house on the map.</div>`;
+  return `<div class="loc-travel">🚗 Drive times pending</div>`;
+}
+
 function renderLocs(){
   const container=document.getElementById('locs-container');
   if(!container) return;
@@ -1348,6 +1413,7 @@ function renderLocCard(l){
         <div class="loc-stat"><span>Specialist</span><b>${specialist||'<span style="color:var(--muted)">—</span>'}</b></div>
       </div>
       ${addrBtn}
+      ${travelChipHTML(l)}
     </div>
   </div>`;
 }
@@ -1382,6 +1448,7 @@ function openLocModal(id=null, presetRegionId=null){
   document.getElementById('loc-name').value='';
   document.getElementById('loc-rate').value='';
   document.getElementById('loc-address').value='';
+  _locPin=null; _addrSeq++; hideAddrSuggestions();
   document.getElementById('loc-phone').value='';
   document.getElementById('loc-consumers').value='0';
   document.getElementById('loc-position-type').value='none';
@@ -1404,62 +1471,191 @@ function openLocModal(id=null, presetRegionId=null){
   }
   onLocPosTypeChange();
   document.getElementById('loc-modal').classList.add('open');
+  // The house's saved pin, only if it belongs to the address now on file.
+  const saved=id?allLocs.find(l=>l.id===id):null;
+  const pin=saved&&saved.lat!=null&&saved.lng!=null&&saved.geo_address===saved.address
+    ?{lat:Number(saved.lat),lng:Number(saved.lng)}:null;
+  _locPin=pin?{...pin,touched:false,forText:saved.address||''}:null;
+  initLocMap();
 }
-function closeLocModal(){ document.getElementById('loc-modal').classList.remove('open'); hideAddrSuggestions(); }
+function closeLocModal(){ document.getElementById('loc-modal').classList.remove('open'); _addrSeq++; hideAddrSuggestions(); }
 function pickColor(el){ document.querySelectorAll('.csw').forEach(s=>s.classList.remove('selected')); el.classList.add('selected'); }
 
-// ── Address autocomplete (Nominatim / OpenStreetMap, US only) ──────────────
-let _addrDebounce=null, _addrAbort=null;
+// ── Address lookup: type the address, then Find (or Enter) ──────────────────
+// This used to call the public OpenStreetMap Nominatim server on every
+// keystroke, which its usage policy forbids, and which knows few house numbers
+// in our area. Find now asks our API, which looks the address up in the U.S.
+// Census geocoder (found all 40 real houses; see utils/geocodeCensus.js) and
+// answers with the official address, ZIP included. Picking a result drops the
+// map pin there; the pin is what gets saved. Typing by hand still works.
+let _addrSeq=0;
 
+// Every keystroke (and opening or closing the form) bumps _addrSeq at once,
+// so an answer to an older lookup can never reopen out-of-date results.
 function onLocAddressInput(){
   const val=document.getElementById('loc-address').value.trim();
-  clearTimeout(_addrDebounce);
+  // A pin that came from a result belongs to that result's address; once the
+  // address is changed it no longer counts (the server looks the new address
+  // up). A pin placed by hand stays, with a warning to check it.
+  if(_locPin && _locPin.touched && !_locPin.manual && val!==_locPin.forText) _locPin.touched=false;
+  ++_addrSeq;
   hideAddrSuggestions();
-  if(val.length<3) return;
-  _addrDebounce=setTimeout(()=>_fetchAddrSuggestions(val),350);
+  updateLocMapHint();
 }
 
-async function _fetchAddrSuggestions(q){
-  if(_addrAbort){ _addrAbort.abort(); }
-  _addrAbort=new AbortController();
+function findAddressNow(){
+  const val=document.getElementById('loc-address').value.trim();
+  const seq=++_addrSeq;
+  if(val.length<4){ _showAddrNote('Type the full address first: number, street, town.'); return; }
+  _showAddrNote('Looking it up…');
+  _fetchAddrSuggestions(val,seq);
+}
+
+async function _fetchAddrSuggestions(q,seq){
   try{
-    const url=`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&addressdetails=1&limit=6&countrycodes=us&accept-language=en`;
-    const res=await fetch(url,{signal:_addrAbort.signal,headers:{'Accept-Language':'en'}});
-    const data=await res.json();
-    _renderAddrSuggestions(data||[]);
-  }catch(e){ if(e.name!=='AbortError') hideAddrSuggestions(); }
-}
-
-function _formatAddr(a){
-  const street=a.house_number&&a.road?`${a.house_number} ${a.road}`:(a.road||a.pedestrian||a.footway||'');
-  const city=a.city||a.town||a.village||a.hamlet||a.municipality||'';
-  const state=a.state||'';
-  const zip=a.postcode||'';
-  return [street,city,state,zip].filter(Boolean).join(', ');
+    const r=await apiFetch('/api/travel/address-search',{method:'POST',body:{q}});
+    if(seq!==_addrSeq) return; // the address changed since this lookup went out
+    if(!r?.ok){ _showAddrNote(r?.error||'Address lookup is unavailable right now. Tap the house on the map below.'); return; }
+    _renderAddrSuggestions(r.results);
+  }catch(e){
+    if(seq===_addrSeq) _showAddrNote('Address lookup is unavailable right now. Tap the house on the map below.');
+  }
 }
 
 function _renderAddrSuggestions(results){
   const el=document.getElementById('loc-address-suggestions');
   if(!el) return;
-  const items=results.filter(r=>r.address&&(r.address.road||r.address.house_number));
-  if(!items.length){ hideAddrSuggestions(); return; }
-  el.innerHTML=items.map(r=>{
-    const a=r.address;
-    const main=a.house_number&&a.road?`${a.house_number} ${a.road}`:(a.road||r.display_name.split(',')[0]);
-    const city=a.city||a.town||a.village||a.hamlet||'';
-    const sub=[city,a.state,a.postcode].filter(Boolean).join(', ');
-    const full=_formatAddr(a);
-    return `<div class="addr-sugg-item" data-addr="${full.replace(/"/g,'&quot;')}" onclick="pickAddrSuggestion(this.dataset.addr)">
-      <div class="addr-sugg-main">${main}</div>
-      ${sub?`<div class="addr-sugg-sub">${sub}</div>`:''}
+  if(!results||!results.length){
+    _showAddrNote('No match found. Check the number and street, or tap the house on the map below.');
+    return;
+  }
+  el.innerHTML=results.map(r=>{
+    const cut=r.label.indexOf(',');
+    const main=cut>0?r.label.slice(0,cut):r.label;
+    const sub=cut>0?r.label.slice(cut+1).trim():'';
+    return `<div class="addr-sugg-item" data-label="${escapeHtml(r.label)}" data-lat="${Number(r.lat)}" data-lng="${Number(r.lng)}" onclick="pickAddrSuggestion(this)">
+      <div class="addr-sugg-main">${escapeHtml(main)}</div>
+      ${sub?`<div class="addr-sugg-sub">${escapeHtml(sub)}</div>`:''}
     </div>`;
-  }).join('');
+  }).join('')+`<div class="addr-sugg-credit">Address lookup: U.S. Census Bureau</div>`;
   el.classList.add('open');
 }
 
-function pickAddrSuggestion(addr){
-  document.getElementById('loc-address').value=addr;
+function _showAddrNote(text){
+  const el=document.getElementById('loc-address-suggestions');
+  if(!el) return;
+  el.innerHTML=`<div class="addr-sugg-empty">${escapeHtml(text)}</div>`;
+  el.classList.add('open');
+}
+
+function pickAddrSuggestion(item){
+  const label=item.dataset.label;
+  document.getElementById('loc-address').value=label;
   hideAddrSuggestions();
+  setLocPin(Number(item.dataset.lat),Number(item.dataset.lng),{zoom:true,fromSuggestion:true});
+}
+
+// ── House map pin (Leaflet + OpenStreetMap tiles, admin panel only) ─────────
+// The pin is the house's map point for drive times. It is only SENT on save
+// when it was placed or moved in this form (_locPin.touched); otherwise the
+// server keeps the saved point, or looks the address up again if it changed.
+const LEAFLET_FILES={ js:'assets/js/vendor/leaflet-1.9.4.js', css:'assets/js/vendor/leaflet-1.9.4.css' };
+let _leafletPromise=null, _locMap=null, _locMarker=null;
+let _locPin=null; // { lat, lng, touched, manual, forText }
+
+function loadLeaflet(){
+  if(window.L&&window.L.map) return Promise.resolve();
+  if(_leafletPromise) return _leafletPromise;
+  _leafletPromise=new Promise((resolve,reject)=>{
+    const css=document.createElement('link');
+    css.rel='stylesheet'; css.href=LEAFLET_FILES.css;
+    document.head.appendChild(css);
+    const s=document.createElement('script');
+    s.src=LEAFLET_FILES.js; s.onload=resolve; s.onerror=()=>reject(new Error('map library did not load'));
+    document.head.appendChild(s);
+  }).catch(e=>{ _leafletPromise=null; throw e; });
+  return _leafletPromise;
+}
+
+// Where to look when there is no pin yet: the middle of the known houses.
+function housesCentre(){
+  const pts=allLocs.filter(l=>l.lat!=null&&l.lng!=null&&l.geo_status==='ok');
+  if(!pts.length) return null;
+  return [pts.reduce((a,l)=>a+Number(l.lat),0)/pts.length, pts.reduce((a,l)=>a+Number(l.lng),0)/pts.length];
+}
+
+async function initLocMap(){
+  const group=document.getElementById('loc-map-group');
+  try{ await loadLeaflet(); }
+  catch(e){ group.style.display='none'; return; } // no map: the form works as before
+  group.style.display='';
+  if(!_locMap){
+    _locMap=L.map('loc-map',{ zoomControl:true });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+      maxZoom:19, attribution:'© OpenStreetMap contributors',
+    }).addTo(_locMap);
+    _locMap.on('click',e=>setLocPin(e.latlng.lat,e.latlng.lng));
+  }
+  // Leaflet measured the box while the form was hidden; measure again.
+  setTimeout(()=>{
+    _locMap.invalidateSize();
+    if(_locPin){ showLocMarker(); _locMap.setView([_locPin.lat,_locPin.lng],17); }
+    else{
+      if(_locMarker){ _locMarker.remove(); _locMarker=null; }
+      const c=housesCentre();
+      _locMap.setView(c||[39.8,-98.6], c?11:4);
+    }
+    updateLocMapHint();
+  },60);
+}
+
+function showLocMarker(){
+  if(!_locMap||!_locPin) return;
+  if(!_locMarker){
+    _locMarker=L.marker([_locPin.lat,_locPin.lng],{
+      draggable:true, autoPan:true,
+      icon:L.divIcon({ className:'loc-pin', html:'<span></span>', iconSize:[26,26], iconAnchor:[13,26] }),
+    }).addTo(_locMap);
+    _locMarker.on('dragend',()=>{ const p=_locMarker.getLatLng(); setLocPin(p.lat,p.lng); });
+  } else {
+    _locMarker.setLatLng([_locPin.lat,_locPin.lng]);
+  }
+}
+
+function setLocPin(lat,lng,opts={}){
+  if(!Number.isFinite(lat)||!Number.isFinite(lng)) return;
+  _locPin={ lat, lng, touched:true, manual:!opts.fromSuggestion, forText:document.getElementById('loc-address').value.trim() };
+  showLocMarker();
+  if(_locMap&&opts.zoom) _locMap.setView([lat,lng],18);
+  updateLocMapHint();
+}
+
+function updateLocMapHint(){
+  const el=document.getElementById('loc-map-hint');
+  if(!el) return;
+  const text=document.getElementById('loc-address').value.trim();
+  let msg, warn=false;
+  if(!_locPin) msg='Type the address and tap Find, or tap the house on the map.';
+  else if(!_locPin.touched && text!==_locPin.forText){
+    msg='Address changed: the pin will be looked up again when you save. Or move it yourself.'; warn=true;
+  }
+  else if(_locPin.touched && text!==_locPin.forText){
+    msg='You changed the address after placing the pin. Check the pin is still on the house.'; warn=true;
+  }
+  else msg='Pin set. Drag it if it isn\'t exactly on the house.';
+  el.textContent=msg;
+  el.classList.toggle('warn',warn);
+}
+
+function locMapUseMyLocation(btn){
+  if(!navigator.geolocation){ showToast('Location is not available on this device',true); return; }
+  const label=btn.textContent;
+  btn.disabled=true; btn.textContent='Finding you…';
+  navigator.geolocation.getCurrentPosition(
+    pos=>{ btn.disabled=false; btn.textContent=label; setLocPin(pos.coords.latitude,pos.coords.longitude,{zoom:true}); },
+    ()=>{ btn.disabled=false; btn.textContent=label; showToast('Could not get your location',true); },
+    { enableHighAccuracy:true, timeout:15000, maximumAge:0 }
+  );
 }
 
 function hideAddrSuggestions(){
@@ -1485,8 +1681,10 @@ async function saveLoc(){
   if(!name){ showToast('Enter a name',true); return; }
   if(position_type==='none'&&(isNaN(rate)||rate<0)){ showToast('Enter a valid rate',true); return; }
   const editId=document.getElementById('loc-edit-id').value;
+  // The map pin, only when it was placed or moved in this form (see _locPin).
+  const geo=_locPin&&_locPin.touched&&address?{lat:_locPin.lat,lng:_locPin.lng,label:address}:undefined;
   const res=await apiFetch(editId?`/api/locations/${editId}`:'/api/locations',
-    {method:editId?'PUT':'POST',body:{name,rate:isNaN(rate)?0:rate,color,address,phone,region_id,specialist_id,consumer_count,position_type,gender_type}});
+    {method:editId?'PUT':'POST',body:{name,rate:isNaN(rate)?0:rate,color,address,phone,region_id,specialist_id,consumer_count,position_type,gender_type,geo}});
   if(!res?.ok){ showToast(res?.error||'Failed to save',true); return; }
   closeLocModal(); await loadAll(); showToast('Location saved');
 }

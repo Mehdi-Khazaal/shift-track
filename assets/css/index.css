@@ -742,6 +742,20 @@ body::before{display:none;}
 .shift-block.done > .block-hd{opacity:.45;}
 .shift-block.active-block > .block-hd{border-left:2px solid var(--green);padding-left:14px;background:rgba(46,204,138,.04);}
 
+/* ── Drive time between back-to-back shifts at different houses (assets/js/travel-links.js) ── */
+.travel-link{display:flex;align-items:flex-start;gap:9px;margin:0 16px 0 21px;padding:8px 10px 8px 14px;border-left:2px dashed var(--border2);border-bottom:1px solid var(--border);cursor:pointer;}
+.travel-link .travel-ico{font-size:13px;line-height:18px;}
+.travel-link .travel-body{min-width:0;}
+.travel-link .travel-main{font-size:12px;font-weight:600;color:var(--text);line-height:18px;}
+.travel-link .travel-route{font-weight:400;color:var(--muted);}
+.travel-link .travel-sub{font-size:11px;font-family:var(--mono);color:var(--muted);margin-top:1px;}
+.travel-link.tight{border-left-color:var(--orange);background:linear-gradient(90deg,rgba(245,166,35,.07),transparent 70%);}
+.travel-link.tight .travel-sub{color:var(--orange);}
+.travel-link.done{opacity:.45;}
+.inbox-travel{margin-top:3px;font-size:11px;font-family:var(--mono);color:var(--muted);}
+.inbox-travel.tight{color:var(--orange);}
+.travel-credit{padding:8px 14px 10px;font-size:10px;font-family:var(--mono);color:var(--dim);}
+
 /* ── "Your PDF is ready" bar (installed app, when iOS needs one more tap to share) ── */
 #pdf-ready-bar{position:fixed;left:16px;right:16px;bottom:96px;z-index:1000;display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border2);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.45);font-size:13px;}
 #pdf-ready-bar span{flex:1;font-weight:600;}

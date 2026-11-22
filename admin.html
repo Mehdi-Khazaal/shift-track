@@ -128,6 +128,7 @@
           <button class="btn btn-primary" onclick="openLocModal()">＋ Location</button>
         </div>
       </div>
+      <div id="travel-bar" class="travel-bar" style="display:none"></div>
       <div id="locs-container" style="margin-top:4px"><div class="empty" style="padding:32px">Loading…</div></div>
     </div>
 
@@ -565,8 +566,17 @@
       <select id="loc-specialist"><option value="">— None —</option></select>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <div class="form-group" style="flex:2;min-width:160px"><label>Address <span style="color:var(--dim);font-size:9px">(map link to staff)</span></label><div style="position:relative"><input type="text" id="loc-address" placeholder="123 Main St, Pittsburgh, PA 15201" oninput="onLocAddressInput()" autocomplete="off"/><div id="loc-address-suggestions" class="addr-suggestions"></div></div></div>
+      <div class="form-group" style="flex:2;min-width:160px"><label>Address <span style="color:var(--dim);font-size:9px">(map link to staff)</span></label><div style="position:relative"><div class="addr-input-row"><input type="text" id="loc-address" placeholder="123 Main St, Town, PA 15201, then Find" oninput="onLocAddressInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();findAddressNow();}" autocomplete="off"/><button type="button" class="btn btn-ghost btn-sm" onclick="findAddressNow()">Find</button></div><div id="loc-address-suggestions" class="addr-suggestions"></div></div></div>
       <div class="form-group" style="flex:1;min-width:100px"><label>Consumers</label><input type="number" id="loc-consumers" min="0" step="1" placeholder="0"/></div>
+    </div>
+    <!-- House map pin (Leaflet, loaded on first open). Whatever the search
+         finds, the pin can be dragged or tapped onto the right house. -->
+    <div class="form-group" id="loc-map-group" style="display:none">
+      <div class="loc-map-head">
+        <span id="loc-map-hint" class="loc-map-hint"></span>
+        <button type="button" class="btn btn-ghost btn-xs" onclick="locMapUseMyLocation(this)">📍 I'm at the house</button>
+      </div>
+      <div id="loc-map" class="loc-map"></div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <div class="form-group" style="flex:1;min-width:160px"><label>Phone <span style="color:var(--dim);font-size:9px">(call link to staff)</span></label><input type="tel" id="loc-phone" placeholder="+1 (412) 555-0100"/></div>
