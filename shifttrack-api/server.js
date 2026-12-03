@@ -21,7 +21,11 @@ const defaultOrigins = ['https://mehdi-khazaal.github.io', 'http://localhost:300
 const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
   : defaultOrigins;
-app.use(cors({ origin: allowedOrigins }));
+// maxAge: browsers may reuse the answer to a CORS "preflight" check for 2 hours
+// (Chrome's cap) instead of sending an extra OPTIONS request, and waiting a
+// full round trip, before every API call. The web app (github.io) and the API
+// are different sites, so every call with a login token needs that check.
+app.use(cors({ origin: allowedOrigins, maxAge: 7200 }));
 
 // Brute-force protection: max 10 auth attempts per IP per 15 minutes.
 // AUTH_RATE_LIMIT raises the ceiling for the local test suite, which logs in

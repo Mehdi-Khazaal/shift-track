@@ -69,6 +69,36 @@ router.get('/users/:id/schedule', auth, adminOnly, async (req, res) => {
   }
 });
 
+// GET /api/admin/shifts-and-schedules - every user's shifts and base schedule
+// in ONE request, grouped by user id: { shifts: {id: [...]}, schedules: {id: [...]} }.
+// Same rows and columns as /users/:id/shifts and /users/:id/schedule. The admin
+// panel used to call those two once per employee on every load (2 requests per
+// person, each with its own round trip), so it slowed down with every person
+// added; this keeps it to one request however many employees there are.
+router.get('/shifts-and-schedules', auth, adminOnly, async (req, res) => {
+  try {
+    const [shiftsRes, schedRes] = await Promise.all([
+      db.query(
+        `SELECT s.*, l.name AS location_name, l.color, l.rate,
+                fl.name AS from_location_name, fl.color AS from_location_color
+         FROM shifts s
+         JOIN locations l ON s.location_id = l.id
+         LEFT JOIN locations fl ON s.pulled_from_location_id = fl.id
+         ORDER BY s.user_id, s.date DESC, s.start_time DESC`),
+      db.query(
+        `SELECT b.*, l.name AS location_name, l.color, l.rate
+         FROM base_schedule b
+         JOIN locations l ON b.location_id = l.id
+         ORDER BY b.user_id, b.week, b.day_of_week`),
+    ]);
+    const group = rows => rows.reduce((acc, r) => { (acc[r.user_id] ||= []).push(r); return acc; }, {});
+    res.json({ ok: true, shifts: group(shiftsRes.rows), schedules: group(schedRes.rows) });
+  } catch (err) {
+    console.error('[admin/shifts-and-schedules GET]', err);
+    res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
 // DELETE /api/admin/users/:id - permanent hard delete (only allowed on inactive users)
 router.delete('/users/:id', auth, adminOnly, async (req, res) => {
   if (req.params.id === req.userId)

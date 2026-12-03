@@ -146,16 +146,9 @@ async function loadAll(){
 
     setCallOffs(leaveRes);
 
-    await Promise.all(allUsers.map(async u=>{
-      const [sr,scr]=await Promise.all([
-        apiFetch(`/api/admin/users/${u.id}/shifts`),
-        apiFetch(`/api/admin/users/${u.id}/schedule`)
-      ]);
-      if(sr?.ok)  allShifts[u.id]   = sr.shifts.map(normalizeShift);
-      if(scr?.ok) allSchedules[u.id]= scr.schedule.map(normalizeBase);
-    }));
-
-    const osRes = await apiFetch('/api/open-shifts/admin');
+    // Everyone's shifts and schedules in one request (it used to be two per
+    // employee), fetched alongside the open shifts.
+    const [, osRes] = await Promise.all([loadAllShiftsAndSchedules(), apiFetch('/api/open-shifts/admin')]);
     openShiftsPendingCount = osRes?.ok ? osRes.shifts.filter(s=>s.status==='open').length : 0;
 
     renderOverview();
@@ -167,6 +160,31 @@ async function loadAll(){
   }catch(e){
     showToast('Failed to load data',true);
   }
+}
+
+// Fills allShifts / allSchedules for every user from GET
+// /api/admin/shifts-and-schedules. If that answer is missing (the web app can
+// update a few minutes before the server does), falls back to the old way:
+// two requests per employee.
+async function loadAllShiftsAndSchedules(){
+  let bulk=null;
+  try{ bulk=await apiFetch('/api/admin/shifts-and-schedules'); }catch(e){ bulk=null; }
+  if(bulk?.ok && bulk.shifts && bulk.schedules){
+    allShifts={}; allSchedules={};
+    for(const u of allUsers){
+      allShifts[u.id]    = (bulk.shifts[u.id]||[]).map(normalizeShift);
+      allSchedules[u.id] = (bulk.schedules[u.id]||[]).map(normalizeBase);
+    }
+    return;
+  }
+  await Promise.all(allUsers.map(async u=>{
+    const [sr,scr]=await Promise.all([
+      apiFetch(`/api/admin/users/${u.id}/shifts`),
+      apiFetch(`/api/admin/users/${u.id}/schedule`)
+    ]);
+    if(sr?.ok)  allShifts[u.id]   = sr.shifts.map(normalizeShift);
+    if(scr?.ok) allSchedules[u.id]= scr.schedule.map(normalizeBase);
+  }));
 }
 
 // ── Avatar helper (used in render functions) ──

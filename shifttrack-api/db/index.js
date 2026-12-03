@@ -26,6 +26,16 @@ const pool = new Pool({
   // Without this a connection attempt to an unreachable database waits forever,
   // so neither the startup retry below nor /health could ever give up and report.
   connectionTimeoutMillis: 10000,
+  // Keep idle connections for 10 minutes (the default is 10 seconds). The
+  // database is far from the server, so opening a connection costs several
+  // round trips (~0.3-0.5 s); before this, the first request after a short
+  // pause paid that again for every query it ran in parallel. The scheduler
+  // queries every 5 minutes, so at least one connection now stays warm.
+  idleTimeoutMillis: 10 * 60 * 1000,
+  keepAlive: true,
+  // ...but idle connections must not keep a one-off script (seed, tests,
+  // backups) alive for those 10 minutes. The API server stays up anyway.
+  allowExitOnIdle: true,
 });
 
 // When the database drops a connection that is sitting idle in the pool (a
