@@ -3,8 +3,8 @@
 //
 //  Who is on shift right now, at which house, and until when; who comes on in
 //  the next couple of hours; and which houses are empty. Used by the admin
-//  "Now" tab (list and map). Pure: it reads the data it is given and changes
-//  nothing, so the Node test suite can require it.
+//  "Live" tab and Command center (list and map). Pure: it reads the data it is
+//  given and changes nothing, so the Node test suite can require it.
 //
 //  "On shift" means scheduled: a logged shift or a regular (base) shift that
 //  covers this minute, for an active employee, minus approved leave. There is
@@ -25,6 +25,9 @@
 //      weeks or next 2, or a regular schedule). Only tracked houses count as
 //      empty; the rest are "other houses".
 //
+//  personStretches() and trackedHouses() are exported so the Command center's
+//  7-day coverage (command-view.js) uses exactly the same rules.
+//
 //  Loaded after pay-engine.js.
 // ═══════════════════════════════════════════════════════════════════════════
 (function (root) {
@@ -38,6 +41,127 @@
   // Absolute minute of a local Date, on the same scale as PayEngine.absRange.
   function absOf(now) {
     return PE.dayNumber(PE.ymd(now)) * DAY + now.getHours() * 60 + now.getMinutes();
+  }
+
+  // The houses app staff work, as a Set of location ids: a logged shift from
+  // 4 weeks before `today` to 2 weeks after, or any regular (base) shift.
+  // Active employees only.
+  function trackedHouses(o, today) {
+    const from = PE.addDays(today, -28), to = PE.addDays(today, 14);
+    const ids = new Set();
+    for (const u of o.users || []) {
+      if (u.is_active === false) continue;
+      for (const s of (o.shiftsByUser || {})[u.id] || []) if (s.date >= from && s.date <= to) ids.add(s.locationId);
+      for (const b of (o.basesByUser || {})[u.id] || []) ids.add(b.locationId);
+    }
+    return ids;
+  }
+
+  // Back-to-back (or overlapping) shifts at the same house become one stretch.
+  // Expects the list sorted by start.
+  function joinStretches(list) {
+    const out = [];
+    for (const x of list) {
+      const last = out[out.length - 1];
+      if (last && last.locationId === x.locationId && x.startAbs <= last.endAbs && x.endAbs > last.startAbs) {
+        last.endAbs = Math.max(last.endAbs, x.endAbs);
+      } else {
+        out.push({ ...x });
+      }
+    }
+    return out;
+  }
+
+  // Parts of `a` (per house) that no interval of `b` at the same house covers.
+  function subtractByHouse(a, b) {
+    const out = [];
+    for (const p of a) {
+      let parts = [[p.startAbs, p.endAbs]];
+      for (const q of b) {
+        if (q.locationId !== p.locationId) continue;
+        const next = [];
+        for (const [s, e] of parts) {
+          if (q.endAbs <= s || q.startAbs >= e) { next.push([s, e]); continue; }
+          if (q.startAbs > s) next.push([s, q.startAbs]);
+          if (q.endAbs < e) next.push([q.endAbs, e]);
+        }
+        parts = next;
+      }
+      for (const [s, e] of parts) if (e > s) out.push({ locationId: p.locationId, date: p.date, startAbs: s, endAbs: e });
+    }
+    return out;
+  }
+
+  // One person's shifts that start on `days` (dates, oldest first; include the
+  // day before the range so overnight shifts running into it are seen).
+  // Returns
+  //   pieces  what they will actually work: stretches with approved leave taken out
+  //   lost    scheduled time that approved leave removed
+  // Each item: { locationId, date, startAbs, endAbs } (+ isBase on pieces).
+  function personStretches(u, days, o) {
+    const shifts = (o.shiftsByUser || {})[u.id] || [];
+    const bases = (o.basesByUser || {})[u.id] || [];
+    const suppressed = (o.suppressedByUser || {})[u.id];
+
+    // Leave: timed ranges, and untimed hours per date (Infinity = whole day).
+    const leaveRanges = [], leaveHours = new Map();
+    for (const r of (o.leaveByUser || {})[u.id] || []) {
+      const d = String(r.date || '').slice(0, 10);
+      if (!d) continue;
+      if (r.start_time && r.end_time) {
+        leaveRanges.push(PE.absRange({ date: d, start: String(r.start_time).slice(0, 5), end: String(r.end_time).slice(0, 5) }));
+      } else {
+        const hrs = parseFloat(r.hours_requested);
+        const add = Number.isFinite(hrs) && hrs > 0 ? hrs * 60 : Infinity;
+        leaveHours.set(d, (leaveHours.get(d) || 0) + add);
+      }
+    }
+
+    // Their shifts on those days, each once.
+    const daySet = new Set(days);
+    const seen = new Set(), occ = [];
+    const add = (date, start, end, locationId, isBase) => {
+      const key = `${locationId}|${date}|${start}|${end}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const r = PE.absRange({ date, start, end });
+      occ.push({ date, locationId, startAbs: r.start, endAbs: r.end, isBase });
+    };
+    for (const s of shifts) if (daySet.has(s.date)) add(s.date, s.start, s.end, s.locationId, false);
+    for (const d of days) {
+      if (suppressed && suppressed.has(d)) continue;
+      const wk = o.payWeekOf ? o.payWeekOf(d) : 1, dow = dayOfWeek(d);
+      for (const b of bases) if (Number(b.week) === wk && Number(b.day) === dow) add(d, b.start, b.end, b.locationId, true);
+    }
+    occ.sort((a, b) => a.startAbs - b.startAbs);
+    const planned = joinStretches(occ);
+
+    // Untimed leave: take that many minutes from the start of the day's
+    // shifts, earliest first (a 2-hour call-off on an 8 AM shift = in at 10).
+    for (const [date, minutes] of leaveHours) {
+      let left = minutes;
+      for (const x of occ) {
+        if (x.date !== date || left <= 0) continue;
+        const len = x.endAbs - x.startAbs;
+        if (left >= len) { x.endAbs = x.startAbs; left -= len; }
+        else { x.startAbs += left; left = 0; }
+      }
+    }
+    const stretches = joinStretches(occ.filter(x => x.endAbs > x.startAbs));
+
+    // Timed leave: cut it out of the stretches, splitting where needed.
+    let pieces = stretches;
+    for (const lv of leaveRanges) {
+      const next = [];
+      for (const p of pieces) {
+        if (lv.end <= p.startAbs || lv.start >= p.endAbs) { next.push(p); continue; }
+        if (lv.start > p.startAbs) next.push({ ...p, endAbs: lv.start });
+        if (lv.end < p.endAbs) next.push({ ...p, startAbs: lv.end });
+      }
+      pieces = next;
+    }
+
+    return { pieces, lost: subtractByHouse(planned, pieces) };
   }
 
   // opts:
@@ -57,89 +181,15 @@
     const today = PE.ymd(now);
     const nowAbs = absOf(now);
     const days = [PE.addDays(today, -1), today, PE.addDays(today, 1)];
-    const trackFrom = PE.addDays(today, -28), trackTo = PE.addDays(today, 14);
+    const tracked = trackedHouses(o, today);
 
     const houses = new Map();
-    for (const loc of o.locations || []) houses.set(loc.id, { location: loc, onNow: [], soon: [], tracked: false });
+    for (const loc of o.locations || []) houses.set(loc.id, { location: loc, onNow: [], soon: [], tracked: tracked.has(loc.id) });
     const house = id => houses.get(id);
 
     for (const u of o.users || []) {
       if (u.is_active === false) continue;
-      const shifts = (o.shiftsByUser || {})[u.id] || [];
-      const bases = (o.basesByUser || {})[u.id] || [];
-      const suppressed = (o.suppressedByUser || {})[u.id];
-
-      // Houses this person works, for "tracked".
-      for (const s of shifts) if (s.date >= trackFrom && s.date <= trackTo && house(s.locationId)) house(s.locationId).tracked = true;
-      for (const b of bases) if (house(b.locationId)) house(b.locationId).tracked = true;
-
-      // Leave: timed ranges, and untimed hours per date (Infinity = whole day).
-      const leaveRanges = [], leaveHours = new Map();
-      for (const r of (o.leaveByUser || {})[u.id] || []) {
-        const d = String(r.date || '').slice(0, 10);
-        if (!d) continue;
-        if (r.start_time && r.end_time) {
-          leaveRanges.push(PE.absRange({ date: d, start: String(r.start_time).slice(0, 5), end: String(r.end_time).slice(0, 5) }));
-        } else {
-          const hrs = parseFloat(r.hours_requested);
-          const add = Number.isFinite(hrs) && hrs > 0 ? hrs * 60 : Infinity;
-          leaveHours.set(d, (leaveHours.get(d) || 0) + add);
-        }
-      }
-
-      // This person's shifts from yesterday to tomorrow.
-      const seen = new Set(), occ = [];
-      const add = (date, start, end, locationId, isBase) => {
-        const key = `${locationId}|${date}|${start}|${end}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        const r = PE.absRange({ date, start, end });
-        occ.push({ date, locationId, startAbs: r.start, endAbs: r.end, isBase });
-      };
-      for (const s of shifts) if (days.includes(s.date)) add(s.date, s.start, s.end, s.locationId, false);
-      for (const d of days) {
-        if (suppressed && suppressed.has(d)) continue;
-        const wk = o.payWeekOf ? o.payWeekOf(d) : 1, dow = dayOfWeek(d);
-        for (const b of bases) if (Number(b.week) === wk && Number(b.day) === dow) add(d, b.start, b.end, b.locationId, true);
-      }
-
-      // Untimed leave: take that many minutes from the start of the day's
-      // shifts, earliest first (a 2-hour call-off on an 8 AM shift = in at 10).
-      occ.sort((a, b) => a.startAbs - b.startAbs);
-      for (const [date, minutes] of leaveHours) {
-        let left = minutes;
-        for (const x of occ) {
-          if (x.date !== date || left <= 0) continue;
-          const len = x.endAbs - x.startAbs;
-          if (left >= len) { x.endAbs = x.startAbs; left -= len; }
-          else { x.startAbs += left; left = 0; }
-        }
-      }
-
-      // Join back-to-back shifts at the same house into one stretch.
-      const stretches = [];
-      for (const x of occ.filter(x => x.endAbs > x.startAbs)) {
-        const last = stretches[stretches.length - 1];
-        if (last && last.locationId === x.locationId && x.startAbs <= last.endAbs && x.endAbs > last.startAbs) {
-          last.endAbs = Math.max(last.endAbs, x.endAbs);
-        } else {
-          stretches.push({ ...x });
-        }
-      }
-
-      // Timed leave: cut it out of the stretches, splitting where needed.
-      let pieces = stretches;
-      for (const lv of leaveRanges) {
-        const next = [];
-        for (const p of pieces) {
-          if (lv.end <= p.startAbs || lv.start >= p.endAbs) { next.push(p); continue; }
-          if (lv.start > p.startAbs) next.push({ ...p, endAbs: lv.start });
-          if (lv.end < p.endAbs) next.push({ ...p, startAbs: lv.end });
-        }
-        pieces = next;
-      }
-
-      for (const st of pieces) {
+      for (const st of personStretches(u, days, o).pieces) {
         const h = house(st.locationId);
         if (!h) continue;
         if (st.startAbs <= nowAbs && nowAbs < st.endAbs) {
@@ -189,7 +239,7 @@
     return q.split(/\s+/).every(w => hay.includes(w));
   }
 
-  const NowView = { build, clockOf, matches, absOf };
+  const NowView = { build, clockOf, matches, absOf, personStretches, trackedHouses };
 
   root.NowView = NowView;
   if (typeof module !== 'undefined' && module.exports) module.exports = NowView;

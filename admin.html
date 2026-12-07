@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>ShiftTrack — Admin</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="assets/css/admin.css"/>
+<link rel="stylesheet" href="assets/css/command.css"/>
 </head>
 <body>
 
@@ -25,45 +26,95 @@
 
 <!-- APP -->
 <div id="app">
-  <div class="top-bar">
-    <div>
-      <div class="top-logo">Shift<span>Track</span><small>Admin</small></div>
+  <!-- Sidebar on desktop; on phones a bottom bar and a "More" sheet (end of #app). -->
+  <aside class="wr-side" aria-label="Admin sections">
+    <div class="wr-brand"><span class="wr-mark" aria-hidden="true"><i></i></span><b>ShiftTrack</b><span class="wr-tag">ADMIN</span></div>
+    <nav class="wr-nav">
+      <div class="wr-group">
+        <span class="wr-group-label">Operate</span>
+        <button class="wr-item active" data-tab="command" onclick="switchTab('command')"><span>Command center</span><i class="wr-count" id="nav-command"></i></button>
+        <button class="wr-item" data-tab="now" onclick="switchTab('now')"><span>Live</span><i class="wr-count" id="nav-now"></i></button>
+        <button class="wr-item" data-tab="staffing" onclick="switchTab('staffing')"><span>Coverage</span><i class="wr-count" id="nav-staffing"></i></button>
+        <button class="wr-item" data-tab="openshifts" onclick="switchTab('openshifts')"><span>Open shifts</span><i class="wr-count" id="nav-openshifts"></i></button>
+        <button class="wr-item" data-tab="swaps" onclick="switchTab('swaps')"><span>Swaps</span><i class="wr-count" id="nav-swaps"></i></button>
+      </div>
+      <div class="wr-group">
+        <span class="wr-group-label">People</span>
+        <button class="wr-item" data-tab="users" onclick="switchTab('users')"><span>People</span><i class="wr-count" id="nav-users"></i></button>
+        <button class="wr-item" data-tab="leave" onclick="switchTab('leave')"><span>Leave</span><i class="wr-count is-blue" id="leave-pending-badge" style="display:none"></i></button>
+        <button class="wr-item" data-tab="overview" onclick="switchTab('overview')"><span>Payroll</span><i class="wr-count" id="nav-overview"></i></button>
+      </div>
+      <div class="wr-group">
+        <span class="wr-group-label">Setup</span>
+        <button class="wr-item" data-tab="locations" onclick="switchTab('locations')"><span>Houses &amp; regions</span><i class="wr-count" id="nav-locations"></i></button>
+      </div>
+    </nav>
+    <div class="wr-side-foot">
+      <button class="wr-btn" onclick="switchTab('notify')">Send announcement</button>
+      <a class="wr-classic" href="admin-classic.html">Open classic admin</a>
+      <div class="wr-me"><span id="top-user"></span><button class="wr-link" onclick="doLogout()">Sign out</button></div>
     </div>
-  </div>
+  </aside>
 
-  <div class="top-right">
-    <span class="admin-badge">ADMIN</span>
-    <span class="top-user" id="top-user"></span>
-    <button class="logout-btn" onclick="doLogout()">Sign out</button>
-  </div>
+  <div class="wr-main">
+    <header class="wr-top">
+      <div class="wr-title">
+        <h1 id="wr-title">Command center</h1>
+        <span class="wr-sub" id="wr-sub"></span>
+      </div>
+      <div class="wr-live" title="This page keeps itself up to date"><i class="wr-pulse" aria-hidden="true"></i><span id="wr-clock">LIVE</span><span class="wr-age" id="wr-age"></span></div>
+      <label class="wr-find"><span>FIND</span><input type="search" id="wr-find" placeholder="House or person" oninput="onFind(this.value)" autocomplete="off"/></label>
+      <div class="wr-new">
+        <button class="wr-btn wr-primary" id="wr-new-btn" onclick="toggleNewMenu(event)" aria-haspopup="true" aria-expanded="false">+ New</button>
+        <div class="wr-menu" id="wr-new-menu" hidden>
+          <button onclick="newGo('openshift')">Open shift</button>
+          <button onclick="newGo('calloff')">Call-off</button>
+          <button onclick="newGo('announcement')">Announcement</button>
+          <button onclick="newGo('house')">House</button>
+          <button onclick="newGo('account')">Account</button>
+        </div>
+      </div>
+    </header>
 
-  <div class="tabs">
-    <div id="tab-indicator"></div>
-    <!-- On phones the bar shows Now, Staffing, Users, Leave and More; the
-         .tab-secondary tabs move into the More menu (#more-menu). -->
-    <div class="tab active" data-tab="now" onclick="switchTab('now',this)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Now</span></div>
-    <div class="tab tab-secondary" data-tab="overview" onclick="switchTab('overview',this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg><span>Overview</span></div>
-    <div class="tab" data-tab="users" onclick="switchTab('users',this)"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Users</span></div>
-    <div class="tab" data-tab="staffing" onclick="switchTab('staffing',this)"><svg viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg><span>Staffing</span></div>
-    <div class="tab tab-secondary" data-tab="locations" onclick="switchTab('locations',this)"><svg viewBox="0 0 24 24"><path d="M12 21s7-4.4 7-11a7 7 0 0 0-14 0c0 6.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Locations</span></div>
-    <div class="tab tab-secondary" data-tab="openshifts" onclick="switchTab('openshifts',this)"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Open Shifts</span></div>
-    <div class="tab tab-secondary" data-tab="swaps" onclick="switchTab('swaps',this)"><svg viewBox="0 0 24 24"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg><span>Swaps</span></div>
-    <div class="tab" data-tab="leave" id="tab-leave-btn" onclick="switchTab('leave',this)"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/><path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h8"/></svg><span>Leave</span><span id="leave-pending-badge" style="display:none;background:var(--red);color:#fff;border-radius:99px;font-size:9px;padding:1px 5px;margin-left:4px;font-family:var(--mono);vertical-align:middle"></span></div>
-    <div class="tab tab-more" data-tab="more" onclick="toggleMoreMenu(event)"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></div>
-  </div>
-
-  <!-- Phone only: the tabs that don't fit in the bottom bar -->
-  <div class="more-menu" id="more-menu" hidden>
-    <button onclick="moreGo('overview')">Pay overview</button>
-    <button onclick="moreGo('locations')">Houses (Locations)</button>
-    <button onclick="moreGo('openshifts')">Open shifts</button>
-    <button onclick="moreGo('swaps')">Swaps</button>
-  </div>
 
   <div class="content">
 
+    <!-- COMMAND CENTER: the first screen (assets/js/command-view.js, now-view.js) -->
+    <div class="panel active" id="panel-command">
+      <section class="wr-kpis" id="cmd-kpis" aria-label="Key numbers"></section>
+      <section class="wr-alert" id="cmd-alert" hidden></section>
+      <div class="wr-row wr-row-live">
+        <section class="wr-card wr-boardcard" aria-labelledby="cmd-live-h">
+          <div class="wr-card-hd"><h2 id="cmd-live-h">Live board</h2><span id="cmd-live-sum"></span></div>
+          <div class="wr-board" id="cmd-board"></div>
+        </section>
+        <section class="wr-card wr-mapcard" aria-labelledby="cmd-map-h">
+          <div class="wr-card-hd"><h2 id="cmd-map-h">Live map</h2><button class="wr-btn wr-sm" onclick="cmdMapShowAll()">Show all</button></div>
+          <div class="wr-map" id="cmd-map"></div>
+          <div class="wr-legend"><span><i class="is-on"></i>On shift</span><span><i class="is-empty"></i>Empty</span><span><i class="is-other"></i>No app staff</span></div>
+        </section>
+      </div>
+      <div class="wr-row">
+        <section class="wr-card wr-covcard" aria-labelledby="cmd-cov-h">
+          <div class="wr-card-hd"><h2 id="cmd-cov-h">7-day coverage</h2><span id="cmd-cov-sum"></span></div>
+          <div class="wr-cov" id="cmd-cov"></div>
+        </section>
+        <section class="wr-card wr-queuecard" aria-labelledby="cmd-q-h">
+          <div class="wr-card-hd"><h2 id="cmd-q-h">Action queue</h2><span id="cmd-q-sum"></span></div>
+          <div class="wr-queue" id="cmd-queue"></div>
+        </section>
+      </div>
+      <footer class="wr-health" id="cmd-health"></footer>
+    </div>
+
+    <!-- ACTIONS (the phone tab): the whole action queue -->
+    <div class="panel" id="panel-actions">
+      <div class="sec-hd"><div><h2>Needs you</h2><p id="act-sub"></p></div></div>
+      <section class="wr-card"><div class="wr-queue" id="act-queue"></div></section>
+    </div>
+
     <!-- NOW: who is on shift right now, list and map (assets/js/now-view.js) -->
-    <div class="panel active" id="panel-now">
+    <div class="panel" id="panel-now">
       <div class="sec-hd">
         <div><h2>On shift now</h2><p id="now-sub">Loading…</p></div>
         <div class="now-tools">
@@ -188,46 +239,6 @@
       </div>
       <div id="staffing-gaps-panel" style="display:none"></div>
       <div id="staffing-body"></div>
-    </div>
-
-    <!-- NOTIFY -->
-    <div class="panel compact-hidden" id="panel-notify-legacy" aria-hidden="true">
-      <div class="sec-hd">
-        <div><h2>Send Announcement</h2><p>Push notification broadcast to staff</p></div>
-      </div>
-      <div class="card" style="max-width:520px">
-        <div class="form-group">
-          <label>Title <span style="color:var(--dim);font-size:9px">(optional — defaults to "Announcement")</span></label>
-          <input type="text" id="bc-title" placeholder="Announcement" maxlength="80"/>
-        </div>
-        <div class="form-group">
-          <label>Message</label>
-          <textarea class="bc-textarea" id="bc-body" placeholder="Type your message to staff…" maxlength="200"></textarea>
-          <div id="bc-char-count" style="font-size:10px;font-family:var(--mono);color:var(--dim);text-align:right;margin-top:3px">0 / 200</div>
-        </div>
-        <div class="form-group">
-          <label>Audience</label>
-          <select id="bc-filter" onchange="toggleBcFilter()">
-            <option value="all">All employees</option>
-            <option value="location">By location</option>
-            <option value="position">By position</option>
-          </select>
-        </div>
-        <div class="form-group" id="bc-filter-val-row" style="display:none">
-          <label id="bc-filter-val-label">Location</label>
-          <select id="bc-filter-val"></select>
-        </div>
-        <button class="btn btn-primary" style="width:auto;padding:10px 20px" id="bc-send-btn" onclick="sendBroadcast()">Send Notification</button>
-        <div id="bc-result" style="margin-top:14px;font-size:12px;font-family:var(--mono);display:none;padding:10px 12px;border-radius:var(--radius-sm)"></div>
-      </div>
-
-      <div style="margin-top:32px">
-        <div class="section-label">Delivery note</div>
-        <div style="font-size:12px;font-family:var(--mono);color:var(--muted);line-height:1.7;max-width:480px">
-          Only employees who have enabled push notifications on their device will receive the message.
-          The notification will also appear in each employee's in-app notification history.
-        </div>
-      </div>
     </div>
 
     <!-- OPEN SHIFTS -->
@@ -390,48 +401,27 @@
       <div id="admin-swaps-list"><div class="empty">Loading…</div></div>
     </div>
 
-    <!-- ACCOUNTS -->
-    <div class="panel compact-hidden" id="panel-accounts">
-      <div class="sec-hd"><div><h2>Accounts</h2><p>Create new accounts and manage existing ones</p></div></div>
 
-      <div class="section-label">Create Account</div>
-      <div class="card" style="max-width:480px;margin-bottom:32px">
-        <div class="form-group"><label>Full name</label><input type="text" id="old-new-name" placeholder="John Smith"/></div>
-        <div class="form-group"><label>Email</label><input type="email" id="old-new-email" placeholder="john@email.com"/></div>
-        <div class="form-group"><label>Password</label><input type="password" id="old-new-pass" placeholder="Temporary password"/></div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <div class="form-group" style="flex:1;min-width:120px">
-            <label>Position</label>
-            <select id="old-new-position"><option value="">— None —</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select>
-          </div>
-          <div class="form-group" style="flex:2;min-width:160px">
-            <label>Main Location <span style="color:var(--dim);font-size:9px">(optional)</span></label>
-            <select id="old-new-location"><option value="">— None —</option></select>
-          </div>
-        </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <div class="form-group" style="flex:1;min-width:140px">
-            <label>Hire Date <span style="color:var(--red);font-size:10px">*required</span></label>
-            <input type="date" id="old-new-hire-date"/>
-          </div>
-          <div class="form-group" style="flex:1;min-width:140px;margin-bottom:0">
-            <label>Role</label>
-            <select id="old-new-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select>
-          </div>
-        </div>
-        <div style="margin-top:20px;display:flex;gap:10px">
-          <button class="btn btn-primary" onclick="createAccount()">Create Account</button>
-          <button class="btn btn-ghost" onclick="clearCreateForm()">Clear</button>
-        </div>
-        <div id="old-create-result" style="margin-top:14px;font-size:12px;font-family:var(--mono);display:none"></div>
-      </div>
+  </div>
+  </div>
 
-      <div class="section-label">Manage Users</div>
-      <div id="old-manage-users-list" style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
-        <div class="empty">Loading…</div>
-      </div>
-    </div>
-
+  <nav class="wr-bottom" aria-label="Sections">
+    <button class="wr-tab active" data-tab="command" onclick="switchTab('command')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg><span>Command</span></button>
+    <button class="wr-tab" data-tab="now" onclick="switchTab('now')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Live</span></button>
+    <button class="wr-tab" data-tab="staffing" onclick="switchTab('staffing')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/></svg><span>Coverage</span></button>
+    <button class="wr-tab" data-tab="actions" onclick="switchTab('actions')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></svg><span>Actions</span><b class="wr-badge" id="nav-actions-badge" hidden></b></button>
+    <button class="wr-tab wr-tab-more" data-tab="more" onclick="toggleMoreMenu(event)" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></button>
+  </nav>
+  <div class="wr-more" id="more-menu" hidden>
+    <button onclick="moreGo('users')">People</button>
+    <button onclick="moreGo('leave')">Leave</button>
+    <button onclick="moreGo('overview')">Payroll</button>
+    <button onclick="moreGo('openshifts')">Open shifts</button>
+    <button onclick="moreGo('swaps')">Swaps</button>
+    <button onclick="moreGo('locations')">Houses &amp; regions</button>
+    <button onclick="moreGo('notify')">Send announcement</button>
+    <a href="admin-classic.html">Open classic admin</a>
+    <button onclick="doLogout()">Sign out</button>
   </div>
 </div>
 
@@ -800,6 +790,7 @@
 <script src="assets/js/holidays.js"></script>
 <script src="assets/js/pay-engine.js"></script>
 <script src="assets/js/now-view.js"></script>
+<script src="assets/js/command-view.js"></script>
 <script src="assets/js/admin.js"></script>
 </body>
 </html>

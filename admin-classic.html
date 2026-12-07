@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<!-- FROZEN COPY of the admin page from before the 2026-12 redesign (see assets/js/admin-classic.js). -->
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ShiftTrack — Admin (classic)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="assets/css/admin.css"/>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="login-screen">
+  <div class="login-badge">Admin Access</div>
+  <div class="login-logo">Shift<span>Track</span></div>
+  <div class="login-sub">Passavant Memorial Homes · Admin Panel</div>
+  <form class="login-form" id="login-form" onsubmit="doLogin(event);return false;">
+    <div class="login-err" id="login-err"></div>
+    <div class="form-group"><label for="l-email">Email</label><input type="email" id="l-email" name="username" placeholder="admin@email.com" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required/></div>
+    <div class="form-group"><label for="l-pass">Password</label><input type="password" id="l-pass" name="password" placeholder="••••••••" autocomplete="current-password" required/></div>
+    <button class="btn btn-primary" style="width:100%;padding:13px" id="l-btn" type="submit">Sign in as Admin</button>
+  </form>
+</div>
+
+<!-- APP -->
+<div id="app">
+  <div class="top-bar">
+    <div>
+      <div class="top-logo">Shift<span>Track</span><small>Admin</small></div>
+    </div>
+  </div>
+
+  <div class="top-right">
+    <span class="admin-badge">ADMIN</span>
+    <span class="top-user" id="top-user"></span>
+    <button class="logout-btn" onclick="doLogout()">Sign out</button>
+  </div>
+
+  <div class="tabs">
+    <div id="tab-indicator"></div>
+    <!-- On phones the bar shows Now, Staffing, Users, Leave and More; the
+         .tab-secondary tabs move into the More menu (#more-menu). -->
+    <div class="tab active" data-tab="now" onclick="switchTab('now',this)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Now</span></div>
+    <div class="tab tab-secondary" data-tab="overview" onclick="switchTab('overview',this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg><span>Overview</span></div>
+    <div class="tab" data-tab="users" onclick="switchTab('users',this)"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Users</span></div>
+    <div class="tab" data-tab="staffing" onclick="switchTab('staffing',this)"><svg viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg><span>Staffing</span></div>
+    <div class="tab tab-secondary" data-tab="locations" onclick="switchTab('locations',this)"><svg viewBox="0 0 24 24"><path d="M12 21s7-4.4 7-11a7 7 0 0 0-14 0c0 6.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Locations</span></div>
+    <div class="tab tab-secondary" data-tab="openshifts" onclick="switchTab('openshifts',this)"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Open Shifts</span></div>
+    <div class="tab tab-secondary" data-tab="swaps" onclick="switchTab('swaps',this)"><svg viewBox="0 0 24 24"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg><span>Swaps</span></div>
+    <div class="tab" data-tab="leave" id="tab-leave-btn" onclick="switchTab('leave',this)"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/><path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h8"/></svg><span>Leave</span><span id="leave-pending-badge" style="display:none;background:var(--red);color:#fff;border-radius:99px;font-size:9px;padding:1px 5px;margin-left:4px;font-family:var(--mono);vertical-align:middle"></span></div>
+    <div class="tab tab-more" data-tab="more" onclick="toggleMoreMenu(event)"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></div>
+  </div>
+
+  <!-- Phone only: the tabs that don't fit in the bottom bar -->
+  <div class="more-menu" id="more-menu" hidden>
+    <button onclick="moreGo('overview')">Pay overview</button>
+    <button onclick="moreGo('locations')">Houses (Locations)</button>
+    <button onclick="moreGo('openshifts')">Open shifts</button>
+    <button onclick="moreGo('swaps')">Swaps</button>
+  </div>
+
+  <div class="content">
+
+    <!-- NOW: who is on shift right now, list and map (assets/js/now-view.js) -->
+    <div class="panel active" id="panel-now">
+      <div class="sec-hd">
+        <div><h2>On shift now</h2><p id="now-sub">Loading…</p></div>
+        <div class="now-tools">
+          <div class="now-viewtog" role="tablist">
+            <button class="now-vbtn active" data-v="list" onclick="setNowView('list')">List</button>
+            <button class="now-vbtn" data-v="map" onclick="setNowView('map')">Map</button>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="refreshNow(this)">↻ Refresh</button>
+        </div>
+      </div>
+      <div class="now-stats" id="now-stats"></div>
+      <input type="search" id="now-search" class="now-search" placeholder="Search a house or a person…" oninput="onNowSearch(this.value)" autocomplete="off"/>
+      <div class="now-layout" id="now-layout" data-view="list">
+        <div class="now-list" id="now-list"><div class="empty" style="padding:32px">Loading…</div></div>
+        <div class="now-mapwrap">
+          <div id="now-map" class="now-map"></div>
+          <div class="now-legend"><span><i class="now-dot is-on"></i>Someone on now</span><span><i class="now-dot is-empty"></i>Empty</span><span><i class="now-dot is-other"></i>Other house</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- OVERVIEW -->
+    <div class="panel" id="panel-overview">
+      <div class="sec-hd">
+        <div><h2>Overview</h2><p id="ov-period-desc">Current pay period summary across all employees</p></div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <div class="arr-btn" onclick="changeOverviewPP(-1)">‹</div>
+          <div id="pp-label" style="font-family:var(--mono);font-size:12px;color:var(--muted);min-width:110px;text-align:center"></div>
+          <div class="arr-btn" onclick="changeOverviewPP(1)">›</div>
+        </div>
+      </div>
+      <div class="stat-row" id="overview-stats">
+        <div class="stat-box accent"><div class="val" id="ov-users">—</div><div class="lbl">employees</div></div>
+        <div class="stat-box orange" style="cursor:pointer" onclick="switchTab('openshifts',document.querySelector('[onclick*=openshifts]'))" title="Go to Open Shifts">
+          <div class="val" id="ov-open-shifts">—</div>
+          <div class="lbl">open shifts pending</div>
+        </div>
+      </div>
+      <div class="overview-command-layout">
+        <div class="overview-main">
+      <div class="tbl-wrap">
+        <table class="stack-sm">
+          <thead><tr><th>Employee</th><th>This period hrs</th><th>OT hrs</th><th>Est. pay</th><th>Shifts</th></tr></thead>
+          <tbody id="overview-tbody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+        </div>
+        <details class="card overview-notify-card" id="overview-notify-card">
+          <summary>
+            <span>
+              <strong>Send Announcement</strong>
+              <em>Push notification broadcast to staff</em>
+            </span>
+            <b>Compose</b>
+          </summary>
+          <div class="overview-notify-body">
+            <div class="form-group">
+              <label>Title <span style="color:var(--dim);font-size:9px">(optional)</span></label>
+              <input type="text" id="bc-title" placeholder="Announcement" maxlength="80"/>
+            </div>
+            <div class="form-group">
+              <label>Message</label>
+              <textarea class="bc-textarea" id="bc-body" placeholder="Type your message to staff..." maxlength="200"></textarea>
+              <div id="bc-char-count" style="font-size:10px;font-family:var(--mono);color:var(--dim);text-align:right;margin-top:3px">0 / 200</div>
+            </div>
+            <div class="form-group">
+              <label>Audience</label>
+              <select id="bc-filter" onchange="toggleBcFilter()">
+                <option value="all">All employees</option>
+                <option value="location">By location</option>
+                <option value="position">By position</option>
+              </select>
+            </div>
+            <div class="form-group" id="bc-filter-val-row" style="display:none">
+              <label id="bc-filter-val-label">Location</label>
+              <select id="bc-filter-val"></select>
+            </div>
+            <button class="btn btn-primary" style="width:100%;padding:10px 20px" id="bc-send-btn" onclick="sendBroadcast()">Send Notification</button>
+            <div id="bc-result" style="margin-top:14px;font-size:12px;font-family:var(--mono);display:none;padding:10px 12px;border-radius:var(--radius-sm)"></div>
+            <div class="overview-delivery-note">Only employees who enabled push notifications will receive it. The message also appears in their notification history.</div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- USERS -->
+    <div class="panel" id="panel-users">
+      <div id="users-grouped-content"><div class="empty">Loading…</div></div>
+    </div>
+
+    <!-- LOCATIONS -->
+    <div class="panel" id="panel-locations">
+      <div class="sec-hd">
+        <div><h2>Locations</h2><p>Houses grouped by region — admin controlled</p></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm" onclick="openRegionModal()">＋ Region</button>
+          <button class="btn btn-primary" onclick="openLocModal()">＋ Location</button>
+        </div>
+      </div>
+      <div id="travel-bar" class="travel-bar" style="display:none"></div>
+      <div id="locs-container" style="margin-top:4px"><div class="empty" style="padding:32px">Loading…</div></div>
+    </div>
+
+    <!-- STAFFING -->
+    <div class="panel" id="panel-staffing">
+      <div class="sec-hd">
+        <div><h2>Staffing</h2><p>Coverage by house — base &amp; logged shifts</p></div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;background:var(--bg3);border:1px solid var(--border);border-radius:8px;overflow:hidden">
+            <div id="stf-v-day"   class="stf-vtog" onclick="setStfView('day')">Day</div>
+            <div id="stf-v-week"  class="stf-vtog" onclick="setStfView('week')">Week</div>
+            <div id="stf-v-month" class="stf-vtog active" onclick="setStfView('month')">Month</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <div class="arr-btn" onclick="staffingNav(-1)">‹</div>
+            <div id="staffing-label" style="font-family:var(--mono);font-size:12px;color:var(--muted);min-width:120px;text-align:center">—</div>
+            <div class="arr-btn" onclick="staffingNav(1)">›</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="staffingGoToday()">Today</button>
+          <button class="btn btn-ghost btn-sm" id="stf-gaps-btn" onclick="toggleStaffingGaps()">Gaps</button>
+        </div>
+      </div>
+      <div id="staffing-gaps-panel" style="display:none"></div>
+      <div id="staffing-body"></div>
+    </div>
+
+    <!-- NOTIFY -->
+    <div class="panel compact-hidden" id="panel-notify-legacy" aria-hidden="true">
+      <div class="sec-hd">
+        <div><h2>Send Announcement</h2><p>Push notification broadcast to staff</p></div>
+      </div>
+      <div class="card" style="max-width:520px">
+        <div class="form-group">
+          <label>Title <span style="color:var(--dim);font-size:9px">(optional — defaults to "Announcement")</span></label>
+          <input type="text" id="bc-title" placeholder="Announcement" maxlength="80"/>
+        </div>
+        <div class="form-group">
+          <label>Message</label>
+          <textarea class="bc-textarea" id="bc-body" placeholder="Type your message to staff…" maxlength="200"></textarea>
+          <div id="bc-char-count" style="font-size:10px;font-family:var(--mono);color:var(--dim);text-align:right;margin-top:3px">0 / 200</div>
+        </div>
+        <div class="form-group">
+          <label>Audience</label>
+          <select id="bc-filter" onchange="toggleBcFilter()">
+            <option value="all">All employees</option>
+            <option value="location">By location</option>
+            <option value="position">By position</option>
+          </select>
+        </div>
+        <div class="form-group" id="bc-filter-val-row" style="display:none">
+          <label id="bc-filter-val-label">Location</label>
+          <select id="bc-filter-val"></select>
+        </div>
+        <button class="btn btn-primary" style="width:auto;padding:10px 20px" id="bc-send-btn" onclick="sendBroadcast()">Send Notification</button>
+        <div id="bc-result" style="margin-top:14px;font-size:12px;font-family:var(--mono);display:none;padding:10px 12px;border-radius:var(--radius-sm)"></div>
+      </div>
+
+      <div style="margin-top:32px">
+        <div class="section-label">Delivery note</div>
+        <div style="font-size:12px;font-family:var(--mono);color:var(--muted);line-height:1.7;max-width:480px">
+          Only employees who have enabled push notifications on their device will receive the message.
+          The notification will also appear in each employee's in-app notification history.
+        </div>
+      </div>
+    </div>
+
+    <!-- OPEN SHIFTS -->
+    <div class="panel" id="panel-openshifts">
+      <div class="sec-hd">
+        <div><h2>Open Shifts</h2><p>Post unfilled shifts — employees can claim them</p></div>
+        <button class="btn btn-primary btn-sm" onclick="loadOpenShifts()">↻ Refresh</button>
+      </div>
+
+      <!-- Post form -->
+      <div class="card" style="max-width:560px;margin-bottom:24px;overflow:visible">
+        <div class="section-label" style="margin-bottom:12px">Post an Open Shift</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="form-group" style="flex:2;min-width:160px">
+            <label>Location</label>
+            <select id="os-location"></select>
+          </div>
+          <div class="form-group" style="flex:1;min-width:120px">
+            <label>Date</label>
+            <input type="date" id="os-date"/>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="form-group" style="flex:1;min-width:100px">
+            <label>Start</label>
+            <input type="time" id="os-start" value="07:00"/>
+          </div>
+          <div class="form-group" style="flex:1;min-width:100px">
+            <label>End</label>
+            <input type="time" id="os-end" value="15:00"/>
+          </div>
+          <div class="form-group" style="flex:1;min-width:120px">
+            <label>Response deadline</label>
+            <select id="os-deadline">
+              <option value="1">1 hour</option>
+              <option value="2">2 hours</option>
+              <option value="4">4 hours</option>
+              <option value="8" selected>8 hours</option>
+              <option value="12">12 hours</option>
+              <option value="24">24 hours</option>
+              <option value="48">48 hours</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Send to</label>
+          <select id="os-target" onchange="toggleOsTarget()">
+            <option value="everyone">Everyone</option>
+            <option value="house">This house (seniority-based)</option>
+            <option value="specific">Specific employee(s)</option>
+          </select>
+        </div>
+        <div class="form-group" id="os-specific-row" style="display:none">
+          <label>Select employees</label>
+          <div class="emp-picker" id="emp-picker">
+            <button type="button" class="emp-trigger" id="emp-trigger" onclick="toggleEmpPicker(event)">
+              <span class="emp-trigger-label" id="emp-trigger-label">Choose employees…</span>
+              <svg class="emp-trigger-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 6 8 10 12 6"/></svg>
+            </button>
+            <div class="emp-dropdown" id="emp-dropdown">
+              <div class="emp-search-wrap">
+                <input class="emp-search" id="emp-search" type="text" placeholder="Search by name…" oninput="filterEmpPicker()" autocomplete="off"/>
+              </div>
+              <div class="emp-list" id="emp-list"></div>
+            </div>
+          </div>
+          <div class="emp-chips" id="emp-chips"></div>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label>Notes <span style="color:var(--dim);font-size:9px">(optional)</span></label>
+          <input type="text" id="os-notes" placeholder="Any special instructions…" maxlength="200"/>
+        </div>
+        <div style="margin-top:16px">
+          <button class="btn btn-primary" onclick="postOpenShift()">Post Open Shift</button>
+        </div>
+        <div id="os-result" style="margin-top:12px;font-size:12px;font-family:var(--mono);display:none"></div>
+      </div>
+
+      <!-- Active open shifts list -->
+      <div class="section-label" style="margin-bottom:12px">Active &amp; Recent</div>
+      <div id="os-list"><div class="empty">No open shifts posted yet</div></div>
+    </div>
+
+    <!-- LEAVE -->
+    <div class="panel" id="panel-leave">
+      <div class="sec-hd">
+        <div><h2>Leave Management</h2><p>Approve or deny requests · assign call-offs · view employee balances</p></div>
+        <button class="btn btn-ghost btn-sm" onclick="loadLeavePanel()">↻ Refresh</button>
+      </div>
+
+      <!-- Pending requests queue -->
+      <div class="section-label">Pending Requests</div>
+      <div id="leave-pending-list" style="margin-bottom:28px"><div class="empty">Loading…</div></div>
+
+      <!-- Deny modal trigger is handled inline — denial reason modal below -->
+
+      <!-- Create Call-Off -->
+      <div class="section-label">Record a Call-Off</div>
+      <div class="card" style="max-width:540px;margin-bottom:28px">
+        <div style="font-size:12px;font-family:var(--mono);color:var(--muted);margin-bottom:14px;line-height:1.5">
+          Use this when an employee calls in by phone. You can optionally apply available sick time.
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="form-group" style="flex:2;min-width:160px">
+            <label>Employee</label>
+            <select id="co-user"></select>
+          </div>
+          <div class="form-group" style="flex:1;min-width:120px">
+            <label>Date</label>
+            <input type="date" id="co-date"/>
+          </div>
+          <div class="form-group" style="flex:1;min-width:90px">
+            <label>Hours</label>
+            <input type="number" id="co-hours" min="0.5" max="24" step="0.5" value="8"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Apply Sick Time (if available)</label>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+            <input type="checkbox" id="co-sick" style="width:16px;height:16px;accent-color:var(--accent);cursor:pointer;flex-shrink:0"/>
+            <span style="font-size:12px;font-family:var(--mono);color:var(--muted)">Yes — deduct from sick balance</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Note <span style="color:var(--dim);font-size:9px">(optional)</span></label>
+          <input type="text" id="co-notes" placeholder="Called in sick, no show, etc." maxlength="200"/>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="submitCallOff()">Record Call-Off</button>
+        <div id="co-result" style="margin-top:10px;font-size:12px;font-family:var(--mono);display:none"></div>
+      </div>
+
+      <!-- All requests (filterable) -->
+      <div class="section-label">All Leave Requests</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+        <select id="leave-filter-status" onchange="loadLeaveAll()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;padding:8px 12px;outline:none">
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="denied">Denied</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <select id="leave-filter-user" onchange="loadLeaveAll()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;padding:8px 12px;outline:none">
+          <option value="">All employees</option>
+        </select>
+      </div>
+      <div class="tbl-wrap">
+        <table class="stack-sm">
+          <thead><tr><th>Employee</th><th>Type</th><th>Date</th><th>Hours</th><th>Status</th><th>Note / Reason</th><th>Actions</th></tr></thead>
+          <tbody id="leave-all-tbody"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- SWAPS -->
+    <div class="panel" id="panel-swaps">
+      <div class="sec-hd">
+        <div><h2>Shift Swaps</h2><p>All swap requests — admin can reject or undo at any time</p></div>
+        <button class="btn btn-ghost btn-sm" onclick="loadAdminSwaps()">↻ Refresh</button>
+      </div>
+      <div id="admin-swaps-list"><div class="empty">Loading…</div></div>
+    </div>
+
+    <!-- ACCOUNTS -->
+    <div class="panel compact-hidden" id="panel-accounts">
+      <div class="sec-hd"><div><h2>Accounts</h2><p>Create new accounts and manage existing ones</p></div></div>
+
+      <div class="section-label">Create Account</div>
+      <div class="card" style="max-width:480px;margin-bottom:32px">
+        <div class="form-group"><label>Full name</label><input type="text" id="old-new-name" placeholder="John Smith"/></div>
+        <div class="form-group"><label>Email</label><input type="email" id="old-new-email" placeholder="john@email.com"/></div>
+        <div class="form-group"><label>Password</label><input type="password" id="old-new-pass" placeholder="Temporary password"/></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="form-group" style="flex:1;min-width:120px">
+            <label>Position</label>
+            <select id="old-new-position"><option value="">— None —</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select>
+          </div>
+          <div class="form-group" style="flex:2;min-width:160px">
+            <label>Main Location <span style="color:var(--dim);font-size:9px">(optional)</span></label>
+            <select id="old-new-location"><option value="">— None —</option></select>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="form-group" style="flex:1;min-width:140px">
+            <label>Hire Date <span style="color:var(--red);font-size:10px">*required</span></label>
+            <input type="date" id="old-new-hire-date"/>
+          </div>
+          <div class="form-group" style="flex:1;min-width:140px;margin-bottom:0">
+            <label>Role</label>
+            <select id="old-new-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select>
+          </div>
+        </div>
+        <div style="margin-top:20px;display:flex;gap:10px">
+          <button class="btn btn-primary" onclick="createAccount()">Create Account</button>
+          <button class="btn btn-ghost" onclick="clearCreateForm()">Clear</button>
+        </div>
+        <div id="old-create-result" style="margin-top:14px;font-size:12px;font-family:var(--mono);display:none"></div>
+      </div>
+
+      <div class="section-label">Manage Users</div>
+      <div id="old-manage-users-list" style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
+        <div class="empty">Loading…</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- SCHEDULE MODAL -->
+<div class="modal-overlay" id="sched-modal">
+  <div class="modal" style="max-width:560px">
+    <h3 id="sched-modal-title">Manage Schedule</h3>
+    <input type="hidden" id="sched-user-id"/>
+    <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+      <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
+        <label>Week</label>
+        <select id="sched-week"><option value="1">Week 1</option><option value="2">Week 2</option></select>
+      </div>
+      <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
+        <label>Day</label>
+        <select id="sched-day">
+          <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
+          <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option>
+        </select>
+      </div>
+      <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
+        <label>Location</label>
+        <select id="sched-loc"></select>
+      </div>
+      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
+        <label>Start</label>
+        <input type="time" id="sched-start" value="07:00"/>
+      </div>
+      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
+        <label>End</label>
+        <input type="time" id="sched-end" value="15:00"/>
+      </div>
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="addSchedEntry()" style="margin-bottom:16px">＋ Add shift</button>
+    <div id="sched-list" style="border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;margin-bottom:16px"></div>
+    <div class="modal-footer" style="justify-content:space-between">
+      <button class="btn btn-danger btn-sm" id="sched-clear-btn" onclick="clearSchedEntries()" style="display:none">Clear all</button>
+      <button class="btn btn-ghost" onclick="closeSchedModal()">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ASSIGN SHIFT MODAL (one-off dated shift for the employee being viewed) -->
+<div class="modal-overlay" id="assign-shift-modal">
+  <div class="modal" style="max-width:520px">
+    <h3 id="assign-shift-title">Assign shift</h3>
+    <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+      <div class="form-group" style="flex:1;min-width:160px;margin-bottom:0">
+        <label>Location</label>
+        <select id="assign-loc"></select>
+      </div>
+      <div class="form-group" style="flex:1;min-width:140px;margin-bottom:0">
+        <label>Date</label>
+        <input type="date" id="assign-date"/>
+      </div>
+      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
+        <label>Start</label>
+        <input type="time" id="assign-start" value="07:00"/>
+      </div>
+      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
+        <label>End</label>
+        <input type="time" id="assign-end" value="15:00"/>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Notes <span style="color:var(--dim);font-weight:400">(optional)</span></label>
+      <input type="text" id="assign-notes" placeholder="Visible to the employee"/>
+    </div>
+    <div style="font-size:11px;font-family:var(--mono);color:var(--dim);margin-bottom:4px">
+      The employee gets a push notification when this is saved.
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeAssignShiftModal()">Cancel</button>
+      <button class="btn btn-primary" id="assign-save-btn" onclick="saveAssignedShift()">Assign shift</button>
+    </div>
+  </div>
+</div>
+
+<!-- EDIT USER MODAL -->
+<div class="modal-overlay" id="edit-user-modal">
+  <div class="modal" style="max-width:460px">
+    <h3 id="edit-user-title">Edit User</h3>
+    <input type="hidden" id="edit-user-id"/>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="form-group" style="flex:2;min-width:160px"><label>Name</label><input type="text" id="edit-name" placeholder="John Smith"/></div>
+      <div class="form-group" style="flex:1;min-width:120px">
+        <label>Position</label>
+        <select id="edit-position"><option value="">— None —</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select>
+      </div>
+    </div>
+    <div class="form-group"><label>Email</label><input type="email" id="edit-email" placeholder="john@email.com"/></div>
+    <div class="form-group">
+      <label>Main Location <span style="color:var(--dim);font-size:9px">(optional)</span></label>
+      <select id="edit-location"><option value="">— None —</option></select>
+    </div>
+    <div class="form-group">
+      <label>Role</label>
+      <select id="edit-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select>
+    </div>
+    <div class="form-group">
+      <label>Hire Date <span style="color:var(--red);font-size:10px">*required</span></label>
+      <input type="date" id="edit-hire-date"/>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="form-group" style="flex:1;min-width:130px">
+        <label>Work type</label>
+        <select id="edit-work-type">
+          <option value="regular">Regular</option>
+          <option value="block">Block (+$0.50/hr base)</option>
+        </select>
+      </div>
+      <div class="form-group" style="flex:1;min-width:130px">
+        <label>Gender</label>
+        <select id="edit-gender">
+          <option value="">— Not set —</option>
+          <option value="male">Male</option>
+          <option value="female">Female</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group" style="margin-bottom:0">
+      <label>New Password <span style="color:var(--dim);font-size:9px">(leave blank to keep current — shown so you can read it to them)</span></label>
+      <input type="text" id="edit-password" placeholder="Leave blank to keep current" autocomplete="off"/>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeEditUserModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveEditUser()">Save Changes</button>
+    </div>
+  </div>
+</div>
+
+<!-- LOCATION MODAL -->
+<div class="modal-overlay" id="loc-modal">
+  <div class="modal" style="max-width:480px">
+    <h3 id="loc-modal-title">Add Location</h3>
+    <input type="hidden" id="loc-edit-id"/>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="form-group" style="flex:2;min-width:160px"><label>Name</label><input type="text" id="loc-name" placeholder="Oakland House"/></div>
+      <div class="form-group" style="flex:1;min-width:140px">
+        <label>Position type</label>
+        <select id="loc-position-type" onchange="onLocPosTypeChange()">
+          <option value="none">None (manual)</option>
+          <option value="tc">TC — $22.25/hr</option>
+          <option value="src">SRC — $22.25/hr</option>
+          <option value="dsp">DSP — $19.25/hr</option>
+        </select>
+      </div>
+    </div>
+    <div id="loc-rate-row" class="form-group"><label>Pay rate ($/hr)</label><input type="number" id="loc-rate" step="0.01" min="0" placeholder="15.00"/></div>
+    <div class="form-group">
+      <label>Gender type</label>
+      <select id="loc-gender-type">
+        <option value="mixed">Mixed (both)</option>
+        <option value="male">Male only</option>
+        <option value="female">Female only</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Region</label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="loc-region" style="flex:1"><option value="">— None —</option></select>
+        <button type="button" class="btn btn-ghost btn-sm" style="flex-shrink:0;white-space:nowrap" onclick="openRegionModalInline()">＋ New Region</button>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Specialist <span style="color:var(--dim);font-size:9px">(head of this location)</span></label>
+      <select id="loc-specialist"><option value="">— None —</option></select>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="form-group" style="flex:2;min-width:160px"><label>Address <span style="color:var(--dim);font-size:9px">(map link to staff)</span></label><div style="position:relative"><div class="addr-input-row"><input type="text" id="loc-address" placeholder="123 Main St, Town, PA 15201, then Find" oninput="onLocAddressInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();findAddressNow();}" autocomplete="off"/><button type="button" class="btn btn-ghost btn-sm" onclick="findAddressNow()">Find</button></div><div id="loc-address-suggestions" class="addr-suggestions"></div></div></div>
+      <div class="form-group" style="flex:1;min-width:100px"><label>Consumers</label><input type="number" id="loc-consumers" min="0" step="1" placeholder="0"/></div>
+    </div>
+    <!-- House map pin (Leaflet, loaded on first open). Whatever the search
+         finds, the pin can be dragged or tapped onto the right house. -->
+    <div class="form-group" id="loc-map-group" style="display:none">
+      <div class="loc-map-head">
+        <span id="loc-map-hint" class="loc-map-hint"></span>
+        <button type="button" class="btn btn-ghost btn-xs" onclick="locMapUseMyLocation(this)">📍 I'm at the house</button>
+      </div>
+      <div id="loc-map" class="loc-map"></div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="form-group" style="flex:1;min-width:160px"><label>Phone <span style="color:var(--dim);font-size:9px">(call link to staff)</span></label><input type="tel" id="loc-phone" placeholder="+1 (412) 555-0100"/></div>
+    </div>
+    <div class="form-group">
+      <label>Color</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px" id="loc-colors">
+        <div class="csw selected" style="background:#5b8fff" data-c="#5b8fff" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#2ecc8a" data-c="#2ecc8a" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#f5a623" data-c="#f5a623" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#ff5f6d" data-c="#ff5f6d" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#c77dff" data-c="#c77dff" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#38bdf8" data-c="#38bdf8" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#fb923c" data-c="#fb923c" onclick="pickColor(this)"></div>
+        <div class="csw" style="background:#f472b6" data-c="#f472b6" onclick="pickColor(this)"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeLocModal()">Cancel</button>
+      <div id="loc-delete-btn" style="display:none"><button class="btn btn-danger btn-sm" onclick="deleteLoc()">Delete</button></div>
+      <button class="btn btn-primary" onclick="saveLoc()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- REGION MODAL -->
+<div class="modal-overlay" id="region-modal">
+  <div class="modal" style="max-width:400px">
+    <h3 id="region-modal-title">Add Region</h3>
+    <input type="hidden" id="region-edit-id"/>
+    <div class="form-group"><label>Region Name</label><input type="text" id="region-name" placeholder="Harmar Region"/></div>
+    <div class="form-group" style="margin-bottom:0"><label>Office Address <span style="color:var(--dim);font-size:9px">(optional)</span></label><input type="text" id="region-office-address" placeholder="100 Region HQ, Pittsburgh, PA"/></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeRegionModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveRegion()">Save Region</button>
+    </div>
+  </div>
+</div>
+
+<style>
+.csw{width:26px;height:26px;border-radius:50%;cursor:pointer;border:2px solid transparent;transition:border-color .1s;flex-shrink:0;}
+.csw.selected{border-color:var(--text);}
+
+/* Location panel redesign */
+.region-group{margin-bottom:20px;}
+.region-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 16px;background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius) var(--radius) 0 0;}
+.region-header-left{min-width:0;flex:1;}
+.region-title{font-size:11px;font-family:var(--mono);letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin-bottom:2px;}
+.region-hname{font-size:15px;font-weight:700;color:var(--text);}
+.region-haddr{font-size:11px;font-family:var(--mono);color:var(--muted);margin-top:2px;display:flex;align-items:center;gap:4px;}
+.region-header-right{display:flex;align-items:center;gap:6px;flex-shrink:0;}
+.region-count{font-size:11px;font-family:var(--mono);color:var(--muted);background:var(--bg2);border:1px solid var(--border);border-radius:20px;padding:2px 10px;}
+.loc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:0;border:1px solid var(--border);border-top:none;border-radius:0 0 var(--radius) var(--radius);overflow:hidden;}
+.loc-card{display:flex;background:var(--bg2);transition:background .15s;border-right:1px solid var(--border);border-bottom:1px solid var(--border);}
+.loc-card:hover{background:var(--bg3);}
+.loc-card-accent{width:4px;flex-shrink:0;}
+.loc-card-content{flex:1;padding:14px 14px 12px;min-width:0;}
+.loc-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;}
+.loc-card-name{font-size:14px;font-weight:700;color:var(--text);line-height:1.2;}
+.loc-stats{display:flex;flex-direction:column;gap:5px;}
+.loc-stat{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;}
+.loc-stat span{color:var(--muted);}
+.loc-stat b{font-family:var(--mono);font-weight:600;color:var(--text);text-align:right;}
+.loc-stat b.green{color:var(--green);}
+.loc-addr-row{margin-top:8px;padding-top:8px;border-top:1px solid var(--border);}
+.loc-empty-region{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 16px;gap:8px;color:var(--muted);}
+.loc-empty-region svg{opacity:.25;}
+.loc-root-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 24px;gap:10px;color:var(--muted);text-align:center;border:1px dashed var(--border);border-radius:var(--radius);}
+.loc-root-empty-icon{font-size:36px;opacity:.3;}
+.loc-root-empty-title{font-size:15px;font-weight:600;color:var(--text);}
+.loc-root-empty-sub{font-size:12px;font-family:var(--mono);}
+.unassigned-group .region-header{background:var(--bg2);border-style:dashed;}
+</style>
+
+<!-- USER DASHBOARD MODAL -->
+<div class="modal-overlay" id="user-dash-modal">
+  <div class="modal" style="max-width:720px;width:100%;max-height:88vh;overflow-y:auto;padding:24px">
+    <div class="udash-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+      <div class="udash-head-id" style="flex:1;min-width:0">
+        <h3 id="udash-name" style="margin-bottom:3px;font-size:20px"></h3>
+        <div id="udash-meta" style="font-size:11px;font-family:var(--mono);color:var(--muted)"></div>
+      </div>
+      <div class="udash-head-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-ghost btn-sm" onclick="openAssignShiftModal()">+ Assign shift</button>
+        <button class="btn btn-ghost btn-sm" onclick="exportPayrollPDF()">⬇ Export PDF</button>
+        <button class="btn btn-ghost btn-sm" onclick="closeUserDash()">✕ Close</button>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;padding:10px 14px;background:var(--bg3);border-radius:var(--radius-sm)">
+      <div style="font-size:11px;font-family:var(--mono);color:var(--muted)" id="udash-period-desc"></div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <div class="arr-btn" onclick="changeUDashPP(-1)">‹</div>
+        <div id="udash-pp-label" style="font-family:var(--mono);font-size:12px;color:var(--text);min-width:120px;text-align:center"></div>
+        <div class="arr-btn" onclick="changeUDashPP(1)">›</div>
+      </div>
+    </div>
+    <div class="stat-row" style="margin-bottom:16px">
+      <div class="stat-box"><div class="val" id="udash-hrs">—</div><div class="lbl">total hours</div></div>
+      <div class="stat-box orange"><div class="val" id="udash-ot">—</div><div class="lbl">overtime hrs</div></div>
+      <div class="stat-box green"><div class="val" id="udash-pay">—</div><div class="lbl">est. pay</div></div>
+      <div class="stat-box accent"><div class="val" id="udash-count">—</div><div class="lbl">shifts</div></div>
+      <div class="stat-box" style="cursor:pointer;border-style:dashed;opacity:.8" onclick="openPullModal()" title="Create shift pull for this employee">
+        <div class="val" style="font-size:20px;line-height:1.2">＋</div>
+        <div class="lbl">add a pull</div>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Location</th><th>Start</th><th>End</th><th>Hours</th><th>Est. Pay</th><th style="width:36px"></th></tr></thead>
+        <tbody id="udash-tbody"><tr><td colspan="7" class="empty">No shifts</td></tr></tbody>
+      </table>
+    </div>
+    <div id="udash-profile-grid" class="udash-profile-grid"></div>
+    <div id="udash-pulls-section"></div>
+  </div>
+</div>
+
+<!-- PULL MODAL -->
+<div class="modal-overlay" id="pull-modal">
+  <div class="modal" style="max-width:460px">
+    <input type="hidden" id="edit-pull-id" value=""/>
+    <h3 id="pull-modal-title" style="margin-bottom:4px;font-size:17px">Create Pull</h3>
+    <p id="pull-modal-desc" style="font-size:12px;font-family:var(--mono);color:var(--muted);margin-bottom:20px">Pull this employee to a different location for one shift</p>
+    <div class="form-group">
+      <label>Shift</label>
+      <select id="pull-shift-sel" onchange="onPullShiftChange()">
+        <option value="">Select a shift…</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Pull to Location</label>
+      <select id="pull-to-loc-sel">
+        <option value="">Select destination location…</option>
+      </select>
+    </div>
+    <div class="form-group" style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
+      <input type="checkbox" id="pull-has-bonus" checked style="width:16px;height:16px;cursor:pointer;accent-color:var(--accent)"/>
+      <label for="pull-has-bonus" style="margin-bottom:0;cursor:pointer;font-size:13px">Add $50 pull bonus to paycheck</label>
+    </div>
+    <div class="form-group">
+      <label>Pay Rate</label>
+      <select id="pull-pay-rate-mode">
+        <option value="destination">Use destination location pay rate</option>
+        <option value="original">Keep original location pay rate</option>
+      </select>
+    </div>
+    <div id="pull-result" style="margin-bottom:12px;font-size:12px;font-family:var(--mono);display:none;padding:10px 12px;border-radius:var(--radius-sm);background:rgba(255,95,109,.1);color:var(--red)"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="pull-undo-btn" onclick="undoPullFromModal()" style="display:none;color:var(--red)">Undo Pull</button>
+      <button class="btn btn-ghost" onclick="closePullModal()">Cancel</button>
+      <button class="btn btn-primary" id="pull-submit-btn" onclick="submitPull()">Create Pull</button>
+    </div>
+  </div>
+</div>
+
+<!-- STAFFING DAY MODAL -->
+<div class="modal-overlay" id="staffing-day-modal">
+  <div class="modal" style="max-width:460px;max-height:80vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
+      <h3 id="staffing-day-title" style="margin-bottom:0;font-size:16px"></h3>
+      <button class="btn btn-ghost btn-sm" onclick="document.getElementById('staffing-day-modal').classList.remove('open')">✕</button>
+    </div>
+    <div id="staffing-day-content"></div>
+  </div>
+</div>
+
+<!-- DENY REASON MODAL -->
+<div class="modal-overlay" id="deny-leave-modal">
+  <div class="modal" style="max-width:420px">
+    <h3>Deny Leave Request</h3>
+    <input type="hidden" id="deny-leave-id"/>
+    <div class="form-group" style="margin-bottom:0">
+      <label>Reason for denial <span style="color:var(--red);font-size:10px">*required</span></label>
+      <textarea class="bc-textarea" id="deny-leave-reason" placeholder="Explain why this request is being denied…" maxlength="300" style="min-height:80px"></textarea>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="document.getElementById('deny-leave-modal').classList.remove('open')">Cancel</button>
+      <button class="btn btn-danger" onclick="confirmDenyLeave()">Deny Request</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<canvas id="confetti-canvas"></canvas>
+
+<script src="assets/js/holidays.js"></script>
+<script src="assets/js/pay-engine.js"></script>
+<script src="assets/js/now-view.js"></script>
+<script src="assets/js/admin-classic.js"></script>
+</body>
+</html>
