@@ -72,32 +72,41 @@
   // opts: everything NowView.build takes (now, users, locations, shiftsByUser,
   // basesByUser, suppressedByUser, leaveByUser, payWeekOf), plus
   //   openShifts   [{ id, location_id, date, start_time, end_time, status }]
-  //   days         how many days starting today (default 7)
+  //   from         first day, 'YYYY-MM-DD' (default today)
+  //   days         how many days (default 7)
   //   needs247(location)  see the header
   //
   // Returns { dates, houses, lostItems, openItems, problems }. Each house:
   //   { location, problems, needs247, days: [{ date, problems, onMinutes,
-  //     segs: [{ kind: 'on'|'lost'|'open'|'gap', from, to }] }] }
-  // where from/to are minutes after that day's midnight (0-1440). Houses with
-  // the most problems come first.
+  //     segs:   [{ kind: 'on'|'lost'|'open'|'gap', from, to }],
+  //     people: [{ user, isBase, startAbs, endAbs, from, to }],  who works it
+  //     lostBy: [{ user, startAbs, endAbs, from, to }],         whose leave
+  //     openBy: [{ shift, startAbs, endAbs, from, to }] }] }    which open shift
+  // where from/to are minutes after that day's midnight (0-1440). A house is
+  // listed when app staff work it (around today, or in the range) or it has an
+  // open shift. Houses with the most problems come first.
   function coverage(opts) {
     const o = opts || {};
     const now = o.now || new Date();
     const today = PE.ymd(now);
     const n = o.days || 7;
-    const dates = Array.from({ length: n }, (_, i) => PE.addDays(today, i));
-    const span = [PE.addDays(today, -1), ...dates];   // yesterday: overnight shifts running into today
+    const from = o.from || today;
+    const dates = Array.from({ length: n }, (_, i) => PE.addDays(from, i));
+    const span = [PE.addDays(from, -1), ...dates];   // the day before: overnight shifts running in
     const tracked = NV.trackedHouses(o, today);
 
     const per = new Map();
     const at = id => {
-      if (!per.has(id)) per.set(id, { work: [], lost: [], open: [] });
+      if (!per.has(id)) per.set(id, { work: [], ppl: [], lost: [], open: [] });
       return per.get(id);
     };
     for (const u of o.users || []) {
       if (u.is_active === false) continue;
       const { pieces, lost } = NV.personStretches(u, span, o);
-      for (const p of pieces) at(p.locationId).work.push([p.startAbs, p.endAbs]);
+      for (const p of pieces) {
+        at(p.locationId).work.push([p.startAbs, p.endAbs]);
+        at(p.locationId).ppl.push({ user: u, isBase: !!p.isBase, s: p.startAbs, e: p.endAbs });
+      }
       for (const l of lost) at(l.locationId).lost.push({ s: l.startAbs, e: l.endAbs, user: u });
     }
     for (const s of o.openShifts || []) {
@@ -106,30 +115,37 @@
       at(s.location_id).open.push({ s: r.start, e: r.end, shift: s });
     }
 
-    const winS = PE.dayNumber(today) * DAY, winE = winS + n * DAY;
+    const winS = PE.dayNumber(from) * DAY, winE = winS + n * DAY;
+    const inWin = (s, e) => e > winS && s < winE;
     const clip = (list, ds, de) => list.map(([s, e]) => [Math.max(s, ds), Math.min(e, de)]).filter(([s, e]) => e > s);
     const houses = [], lostItems = [], openItems = [];
 
     for (const loc of o.locations || []) {
-      const h = per.get(loc.id) || { work: [], lost: [], open: [] };
-      if (!tracked.has(loc.id) && !h.open.length) continue;
+      const h = per.get(loc.id) || { work: [], ppl: [], lost: [], open: [] };
+      const busy = h.work.some(([s, e]) => inWin(s, e)) || h.lost.some(l => inWin(l.s, l.e));
+      if (!tracked.has(loc.id) && !busy && !h.open.some(x => inWin(x.s, x.e))) continue;
       const work = union(h.work);
 
-      const lostAll = [];
+      const lostAll = [], lostMine = [];
       for (const l of h.lost) {
         for (const [s, e] of subtract([[l.s, l.e]], work)) {
-          if (e <= winS || s >= winE) continue;
-          lostItems.push({ location: loc, user: l.user, startAbs: s, endAbs: e });
+          if (!inWin(s, e)) continue;
+          const item = { location: loc, user: l.user, startAbs: s, endAbs: e };
+          lostItems.push(item); lostMine.push(item);
           lostAll.push([s, e]);
         }
       }
       const lost = union(lostAll);
 
-      const openAll = [];
+      const openAll = [], openMine = [];
       for (const x of h.open) {
-        const left = subtract(subtract([[x.s, x.e]], work), lost);
-        if (!left.length || x.e <= winS || x.s >= winE) continue;
-        openItems.push({ location: loc, shift: x.shift, startAbs: x.s, endAbs: x.e });
+        // Only the hours nobody covers, inside the range: an overnight open
+        // shift whose second half is covered is not a problem the next day.
+        const left = subtract(subtract([[x.s, x.e]], work), lost).filter(([s, e]) => inWin(s, e));
+        for (const [s, e] of left) {
+          const item = { location: loc, shift: x.shift, startAbs: s, endAbs: e };
+          openItems.push(item); openMine.push(item);
+        }
         openAll.push(...left);
       }
       const open = union(openAll);
@@ -147,7 +163,13 @@
         }
         segs.sort((a, b) => a.from - b.from);
         const bad = segs.filter(x => x.kind !== 'on').length;
-        return { date, segs, problems: bad, onMinutes: minutesIn(clip(work, ds, de)) };
+        const within = (list, map) => list.filter(x => x.e > ds && x.s < de)
+          .map(x => ({ ...map(x), startAbs: x.s, endAbs: x.e, from: Math.max(x.s, ds) - ds, to: Math.min(x.e, de) - ds }));
+        const people = within(h.ppl, x => ({ user: x.user, isBase: x.isBase }))
+          .sort((a, b) => a.startAbs - b.startAbs || String(a.user.name).localeCompare(String(b.user.name)));
+        const lostBy = within(lostMine.map(x => ({ ...x, s: x.startAbs, e: x.endAbs })), x => ({ user: x.user }));
+        const openBy = within(openMine.map(x => ({ ...x, s: x.startAbs, e: x.endAbs })), x => ({ shift: x.shift }));
+        return { date, segs, problems: bad, onMinutes: minutesIn(clip(work, ds, de)), people, lostBy, openBy };
       });
       houses.push({ location: loc, days, problems, needs247: full });
     }
@@ -231,6 +253,44 @@
     return items;
   }
 
+  // Shift changes coming up: who arrives and who leaves each house over the
+  // next opts.hours (default 12), one entry per house and moment, earliest
+  // first. leavesEmpty: after it, nobody from the app is at that house; then
+  // nextAt / nextUser say when the next person arrives (within 2 days).
+  function changes(opts) {
+    const o = opts || {};
+    const now = o.now || new Date();
+    const nowAbs = NV.absOf(now);
+    const H = (o.hours || 12) * 60;
+    const today = PE.ymd(now);
+    const days = [PE.addDays(today, -1), today, PE.addDays(today, 1), PE.addDays(today, 2)];
+    const byLoc = new Map();
+    for (const u of o.users || []) {
+      if (u.is_active === false) continue;
+      for (const p of NV.personStretches(u, days, o).pieces) {
+        if (!byLoc.has(p.locationId)) byLoc.set(p.locationId, []);
+        byLoc.get(p.locationId).push({ user: u, s: p.startAbs, e: p.endAbs });
+      }
+    }
+    const locs = new Map((o.locations || []).map(l => [l.id, l]));
+    const soon = t => t > nowAbs && t <= nowAbs + H;
+    const out = [];
+    for (const [id, list] of byLoc) {
+      const location = locs.get(id);
+      if (!location) continue;
+      const times = new Set();
+      for (const x of list) { if (soon(x.s)) times.add(x.s); if (soon(x.e)) times.add(x.e); }
+      for (const t of times) {
+        const ins = list.filter(x => x.s === t).map(x => x.user);
+        const outs = list.filter(x => x.e === t).map(x => x.user);
+        const leavesEmpty = !list.some(x => x.s <= t && x.e > t);
+        const next = leavesEmpty ? list.filter(x => x.s > t).sort((a, b) => a.s - b.s)[0] : null;
+        out.push({ at: t, location, ins, outs, leavesEmpty, nextAt: next ? next.s : null, nextUser: next ? next.user : null });
+      }
+    }
+    return out.sort((a, b) => a.at - b.at || String(a.location.name).localeCompare(String(b.location.name)));
+  }
+
   // Data problems worth fixing. Each: { key, tone: 'warn'|'info', names }.
   function health(opts) {
     const o = opts || {};
@@ -256,7 +316,7 @@
     return out;
   }
 
-  const CommandView = { coverage, queue, health, union, subtract };
+  const CommandView = { coverage, queue, changes, health, union, subtract };
 
   root.CommandView = CommandView;
   if (typeof module !== 'undefined' && module.exports) module.exports = CommandView;

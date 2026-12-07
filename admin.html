@@ -113,54 +113,57 @@
       <section class="wr-card"><div class="wr-queue" id="act-queue"></div></section>
     </div>
 
-    <!-- NOW: who is on shift right now, list and map (assets/js/now-view.js) -->
+    <!-- LIVE: every house right now, the map, and the next shift changes (assets/js/now-view.js) -->
     <div class="panel" id="panel-now">
-      <div class="sec-hd">
-        <div><h2>On shift now</h2><p id="now-sub">Loading…</p></div>
-        <div class="now-tools">
-          <div class="now-viewtog" role="tablist">
-            <button class="now-vbtn active" data-v="list" onclick="setNowView('list')">List</button>
-            <button class="now-vbtn" data-v="map" onclick="setNowView('map')">Map</button>
-          </div>
-          <button class="btn btn-ghost btn-sm" onclick="refreshNow(this)">↻ Refresh</button>
+      <div class="wr-toolbar">
+        <div class="wr-chips" id="now-chips" role="tablist" aria-label="Show"></div>
+        <input type="search" id="now-search" class="wr-search" placeholder="Search a house or a person…" oninput="onNowSearch(this.value)" autocomplete="off" aria-label="Search a house or a person"/>
+        <div class="wr-seg now-viewtog" role="tablist" aria-label="View">
+          <button class="now-vbtn active" data-v="list" onclick="setNowView('list')">List</button>
+          <button class="now-vbtn" data-v="map" onclick="setNowView('map')">Map</button>
         </div>
+        <button class="wr-btn" onclick="refreshNow(this)">Refresh</button>
       </div>
-      <div class="now-stats" id="now-stats"></div>
-      <input type="search" id="now-search" class="now-search" placeholder="Search a house or a person…" oninput="onNowSearch(this.value)" autocomplete="off"/>
-      <div class="now-layout" id="now-layout" data-view="list">
-        <div class="now-list" id="now-list"><div class="empty" style="padding:32px">Loading…</div></div>
-        <div class="now-mapwrap">
-          <div id="now-map" class="now-map"></div>
-          <div class="now-legend"><span><i class="now-dot is-on"></i>Someone on now</span><span><i class="now-dot is-empty"></i>Empty</span><span><i class="now-dot is-other"></i>Other house</span></div>
+      <div class="wr-live2" id="now-layout" data-view="list">
+        <section class="wr-card wr-boardcard now-listcard" aria-labelledby="now-board-h">
+          <div class="wr-card-hd"><h2 id="now-board-h">Every house</h2><span id="now-board-sum"></span></div>
+          <div class="wr-board wr-board-tall" id="now-list"></div>
+        </section>
+        <div class="wr-live2-side">
+          <section class="wr-card wr-mapcard now-mapcard" aria-labelledby="now-map-h">
+            <div class="wr-card-hd"><h2 id="now-map-h">Live map</h2><button class="wr-btn wr-sm" onclick="nowMapShowAll()">Show all</button></div>
+            <div class="wr-map" id="now-map"></div>
+            <div class="wr-legend"><span><i class="is-on"></i>On shift</span><span><i class="is-empty"></i>Empty</span><span><i class="is-other"></i>No app staff</span></div>
+          </section>
+          <section class="wr-card now-chgcard" aria-labelledby="now-chg-h">
+            <div class="wr-card-hd"><h2 id="now-chg-h">Shift changes · next 12 h</h2><span id="now-chg-sum"></span></div>
+            <div class="wr-chg" id="now-changes"></div>
+          </section>
         </div>
       </div>
     </div>
 
     <!-- OVERVIEW -->
     <div class="panel" id="panel-overview">
-      <div class="sec-hd">
-        <div><h2>Overview</h2><p id="ov-period-desc">Current pay period summary across all employees</p></div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <div class="arr-btn" onclick="changeOverviewPP(-1)">‹</div>
-          <div id="pp-label" style="font-family:var(--mono);font-size:12px;color:var(--muted);min-width:110px;text-align:center"></div>
-          <div class="arr-btn" onclick="changeOverviewPP(1)">›</div>
+      <div class="wr-toolbar">
+        <div class="wr-stepper">
+          <button class="wr-btn wr-icon" onclick="changeOverviewPP(-1)" aria-label="Previous pay period">‹</button>
+          <span id="pp-label">—</span>
+          <button class="wr-btn wr-icon" onclick="changeOverviewPP(1)" aria-label="Next pay period">›</button>
         </div>
+        <button class="wr-btn" onclick="overviewPPOffset=0;renderOverview()">This period</button>
+        <span class="wr-tool-note" id="ov-period-desc"></span>
       </div>
-      <div class="stat-row" id="overview-stats">
-        <div class="stat-box accent"><div class="val" id="ov-users">—</div><div class="lbl">employees</div></div>
-        <div class="stat-box orange" style="cursor:pointer" onclick="switchTab('openshifts',document.querySelector('[onclick*=openshifts]'))" title="Go to Open Shifts">
-          <div class="val" id="ov-open-shifts">—</div>
-          <div class="lbl">open shifts pending</div>
-        </div>
-      </div>
+      <section class="wr-kpis wr-kpis-4" id="overview-stats" aria-label="Pay period totals"></section>
       <div class="overview-command-layout">
         <div class="overview-main">
-      <div class="tbl-wrap">
-        <table class="stack-sm">
-          <thead><tr><th>Employee</th><th>This period hrs</th><th>OT hrs</th><th>Est. pay</th><th>Shifts</th></tr></thead>
-          <tbody id="overview-tbody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
-        </table>
-      </div>
+      <section class="wr-card" aria-labelledby="pay-h">
+        <div class="wr-card-hd"><h2 id="pay-h">Hours and estimated pay</h2><span>click a person for their schedule and pay</span></div>
+        <div class="wr-scroll"><table class="wr-pay stack-sm">
+          <thead><tr><th>Employee</th><th class="num">Week 1</th><th class="num">Week 2</th><th>Total hours</th><th class="num">Overtime</th><th class="num">Est. pay</th><th class="num">Shifts</th></tr></thead>
+          <tbody id="overview-tbody"><tr><td colspan="7" class="wr-empty">Loading…</td></tr></tbody>
+        </table></div>
+      </section>
         </div>
         <details class="card overview-notify-card" id="overview-notify-card">
           <summary>
@@ -207,50 +210,68 @@
 
     <!-- LOCATIONS -->
     <div class="panel" id="panel-locations">
-      <div class="sec-hd">
-        <div><h2>Locations</h2><p>Houses grouped by region — admin controlled</p></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-ghost btn-sm" onclick="openRegionModal()">＋ Region</button>
-          <button class="btn btn-primary" onclick="openLocModal()">＋ Location</button>
-        </div>
+      <div class="wr-toolbar">
+        <div class="wr-chips" id="locs-chips" role="tablist" aria-label="Show"></div>
+        <input type="search" class="wr-search" placeholder="Search house, address, person…" oninput="onLocSearch(this.value)" autocomplete="off" aria-label="Search houses"/>
+        <button class="wr-btn" onclick="openRegionModal()">＋ Region</button>
+        <button class="wr-btn wr-primary" onclick="openLocModal()">＋ House</button>
       </div>
+      <section class="wr-kpis wr-kpis-4" id="locs-kpis" aria-label="Houses at a glance"></section>
       <div id="travel-bar" class="travel-bar" style="display:none"></div>
-      <div id="locs-container" style="margin-top:4px"><div class="empty" style="padding:32px">Loading…</div></div>
+      <div id="locs-container" class="wr-h-wrap"><div class="wr-empty">Loading…</div></div>
     </div>
 
     <!-- STAFFING -->
+    <!-- COVERAGE: every house over a day, a week or a month -->
     <div class="panel" id="panel-staffing">
-      <div class="sec-hd">
-        <div><h2>Staffing</h2><p>Coverage by house — base &amp; logged shifts</p></div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <div style="display:flex;background:var(--bg3);border:1px solid var(--border);border-radius:8px;overflow:hidden">
-            <div id="stf-v-day"   class="stf-vtog" onclick="setStfView('day')">Day</div>
-            <div id="stf-v-week"  class="stf-vtog" onclick="setStfView('week')">Week</div>
-            <div id="stf-v-month" class="stf-vtog active" onclick="setStfView('month')">Month</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <div class="arr-btn" onclick="staffingNav(-1)">‹</div>
-            <div id="staffing-label" style="font-family:var(--mono);font-size:12px;color:var(--muted);min-width:120px;text-align:center">—</div>
-            <div class="arr-btn" onclick="staffingNav(1)">›</div>
-          </div>
-          <button class="btn btn-ghost btn-sm" onclick="staffingGoToday()">Today</button>
-          <button class="btn btn-ghost btn-sm" id="stf-gaps-btn" onclick="toggleStaffingGaps()">Gaps</button>
+      <div class="wr-toolbar">
+        <div class="wr-seg" role="tablist" aria-label="Range">
+          <button id="stf-v-day" class="stf-vtog" onclick="setStfView('day')">Day</button>
+          <button id="stf-v-week" class="stf-vtog active" onclick="setStfView('week')">Week</button>
+          <button id="stf-v-month" class="stf-vtog" onclick="setStfView('month')">Month</button>
         </div>
+        <div class="wr-stepper">
+          <button class="wr-btn wr-icon" onclick="staffingNav(-1)" aria-label="Earlier">‹</button>
+          <span id="staffing-label">—</span>
+          <button class="wr-btn wr-icon" onclick="staffingNav(1)" aria-label="Later">›</button>
+        </div>
+        <button class="wr-btn" onclick="staffingGoToday()">Today</button>
       </div>
-      <div id="staffing-gaps-panel" style="display:none"></div>
-      <div id="staffing-body"></div>
+      <div class="wr-stf-wrap">
+        <section class="wr-card wr-stf-card" aria-labelledby="stf-h">
+          <div class="wr-card-hd"><h2 id="stf-h">Coverage</h2><span id="stf-card-sum"></span></div>
+          <div id="staffing-body" class="wr-stf"></div>
+          <div class="wr-cov-foot">
+            <span><i class="on"></i>App staff scheduled</span><span><i class="lost"></i>Lost to leave or call-off</span>
+            <span><i class="open"></i>Open shift not filled</span><span><i class="none"></i>No app staff</span>
+            <span class="wr-cov-note">Approved leave and call-offs are taken out. Hours with no app staff don't count as gaps yet: not everyone at the houses uses the app. Click a house and day for detail.</span>
+          </div>
+        </section>
+        <section class="wr-card wr-stf-problems" aria-labelledby="stf-p-h">
+          <div class="wr-card-hd"><h2 id="stf-p-h">Problems in this range</h2><span id="stf-p-sum"></span></div>
+          <div class="wr-queue" id="staffing-gaps-panel"></div>
+        </section>
+      </div>
     </div>
 
     <!-- OPEN SHIFTS -->
     <div class="panel" id="panel-openshifts">
-      <div class="sec-hd">
-        <div><h2>Open Shifts</h2><p>Post unfilled shifts — employees can claim them</p></div>
-        <button class="btn btn-primary btn-sm" onclick="loadOpenShifts()">↻ Refresh</button>
+      <div class="wr-toolbar">
+        <span class="wr-tool-note wr-tool-lead">Post shifts nobody is working yet; staff claim them in the app.</span>
+        <button class="wr-btn wr-primary wr-only-phone" onclick="osGoForm()">+ Post open shift</button>
+        <button class="wr-btn" onclick="loadOpenShifts()">Refresh</button>
       </div>
+      <section class="wr-kpis wr-kpis-4" id="os-kpis" aria-label="Open shift numbers"></section>
+      <div class="wr-desk">
+      <section class="wr-card wr-desk-main" aria-labelledby="os-list-h">
+        <div class="wr-card-hd"><h2 id="os-list-h">Open shifts</h2><span id="os-sum"></span></div>
+        <div id="os-list" class="wr-desk-list"><div class="wr-empty">Loading…</div></div>
+      </section>
 
       <!-- Post form -->
-      <div class="card" style="max-width:560px;margin-bottom:24px;overflow:visible">
-        <div class="section-label" style="margin-bottom:12px">Post an Open Shift</div>
+      <section class="wr-card wr-osform" id="os-form-card" aria-labelledby="os-form-h">
+        <div class="wr-card-hd"><h2 id="os-form-h">Post an open shift</h2></div>
+        <div class="wr-form">
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <div class="form-group" style="flex:2;min-width:160px">
             <label>Location</label>
@@ -312,32 +333,53 @@
           <input type="text" id="os-notes" placeholder="Any special instructions…" maxlength="200"/>
         </div>
         <div style="margin-top:16px">
-          <button class="btn btn-primary" onclick="postOpenShift()">Post Open Shift</button>
+          <button class="wr-btn wr-primary wr-lg" onclick="postOpenShift()">Post open shift</button>
         </div>
         <div id="os-result" style="margin-top:12px;font-size:12px;font-family:var(--mono);display:none"></div>
+        </div>
+      </section>
       </div>
-
-      <!-- Active open shifts list -->
-      <div class="section-label" style="margin-bottom:12px">Active &amp; Recent</div>
-      <div id="os-list"><div class="empty">No open shifts posted yet</div></div>
     </div>
 
     <!-- LEAVE -->
     <div class="panel" id="panel-leave">
-      <div class="sec-hd">
-        <div><h2>Leave Management</h2><p>Approve or deny requests · assign call-offs · view employee balances</p></div>
-        <button class="btn btn-ghost btn-sm" onclick="loadLeavePanel()">↻ Refresh</button>
+      <div class="wr-toolbar">
+        <span class="wr-tool-note wr-tool-lead">Approve or deny time-off requests, record call-offs, and look up past requests.</span>
+        <button class="wr-btn" onclick="loadLeavePanel()">Refresh</button>
+      </div>
+      <div class="wr-desk">
+      <div class="wr-desk-col">
+      <section class="wr-card" aria-labelledby="lv-pend-h">
+        <div class="wr-card-hd"><h2 id="lv-pend-h">Waiting for a decision</h2></div>
+        <div id="leave-pending-list" class="wr-lv-pending"><div class="wr-empty">Loading…</div></div>
+      </section>
+      <section class="wr-card" aria-labelledby="lv-all-h">
+        <div class="wr-card-hd"><h2 id="lv-all-h">All leave requests</h2></div>
+      <div class="wr-lv-filters">
+        <select id="leave-filter-status" onchange="loadLeaveAll()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;padding:8px 12px;outline:none">
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="denied">Denied</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <select id="leave-filter-user" onchange="loadLeaveAll()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;padding:8px 12px;outline:none">
+          <option value="">All employees</option>
+        </select>
+      </div>
+      <div class="tbl-wrap">
+        <table class="stack-sm">
+          <thead><tr><th>Employee</th><th>Type</th><th>Date</th><th>Hours</th><th>Status</th><th>Note / Reason</th><th>Actions</th></tr></thead>
+          <tbody id="leave-all-tbody"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+      </section>
       </div>
 
-      <!-- Pending requests queue -->
-      <div class="section-label">Pending Requests</div>
-      <div id="leave-pending-list" style="margin-bottom:28px"><div class="empty">Loading…</div></div>
-
-      <!-- Deny modal trigger is handled inline — denial reason modal below -->
-
       <!-- Create Call-Off -->
-      <div class="section-label">Record a Call-Off</div>
-      <div class="card" style="max-width:540px;margin-bottom:28px">
+      <section class="wr-card wr-coform" aria-labelledby="co-h">
+        <div class="wr-card-hd"><h2 id="co-h">Record a call-off</h2></div>
+        <div class="wr-form">
         <div style="font-size:12px;font-family:var(--mono);color:var(--muted);margin-bottom:14px;line-height:1.5">
           Use this when an employee calls in by phone. You can optionally apply available sick time.
         </div>
@@ -368,37 +410,21 @@
         </div>
         <button class="btn btn-primary btn-sm" onclick="submitCallOff()">Record Call-Off</button>
         <div id="co-result" style="margin-top:10px;font-size:12px;font-family:var(--mono);display:none"></div>
-      </div>
-
-      <!-- All requests (filterable) -->
-      <div class="section-label">All Leave Requests</div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-        <select id="leave-filter-status" onchange="loadLeaveAll()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;padding:8px 12px;outline:none">
-          <option value="">All statuses</option>
-          <option value="pending">Pending</option>
-          <option value="approved">Approved</option>
-          <option value="denied">Denied</option>
-          <option value="cancelled">Cancelled</option>
-        </select>
-        <select id="leave-filter-user" onchange="loadLeaveAll()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-family:var(--mono);font-size:13px;padding:8px 12px;outline:none">
-          <option value="">All employees</option>
-        </select>
-      </div>
-      <div class="tbl-wrap">
-        <table class="stack-sm">
-          <thead><tr><th>Employee</th><th>Type</th><th>Date</th><th>Hours</th><th>Status</th><th>Note / Reason</th><th>Actions</th></tr></thead>
-          <tbody id="leave-all-tbody"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
-        </table>
+        </div>
+      </section>
       </div>
     </div>
 
     <!-- SWAPS -->
     <div class="panel" id="panel-swaps">
-      <div class="sec-hd">
-        <div><h2>Shift Swaps</h2><p>All swap requests — admin can reject or undo at any time</p></div>
-        <button class="btn btn-ghost btn-sm" onclick="loadAdminSwaps()">↻ Refresh</button>
+      <div class="wr-toolbar">
+        <span class="wr-tool-note wr-tool-lead">Staff swap shifts with each other. You can reject a swap that's waiting, or undo one that went through.</span>
+        <button class="wr-btn" onclick="loadAdminSwaps()">Refresh</button>
       </div>
-      <div id="admin-swaps-list"><div class="empty">Loading…</div></div>
+      <section class="wr-card" aria-labelledby="sw-h">
+        <div class="wr-card-hd"><h2 id="sw-h">Shift swaps</h2><span id="sw-sum"></span></div>
+        <div id="admin-swaps-list" class="wr-desk-list"><div class="wr-empty">Loading…</div></div>
+      </section>
     </div>
 
 

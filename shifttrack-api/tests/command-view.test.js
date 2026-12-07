@@ -169,3 +169,67 @@ test('union and subtract', () => {
   assert.deepStrictEqual(CV.subtract([[0, 10]], [[2, 3], [5, 7]]), [[0, 2], [3, 5], [7, 10]]);
   assert.deepStrictEqual(CV.subtract([[0, 10]], [[0, 10]]), []);
 });
+
+describe('coverage for any range, with who works it', () => {
+  test('starts on the date asked for and names the people, overnight shifts split by day', () => {
+    const cov = CV.coverage(base({
+      from: WED, days: 2,
+      shiftsByUser: { u1: [{ date: WED, start: '22:00', end: '06:00', locationId: A }] },
+    }));
+    assert.deepStrictEqual(cov.dates, [WED, '2026-12-10']);
+    const h = house(cov, A);
+    assert.deepStrictEqual(h.days[0].people.map(p => [p.user.name, p.from, p.to]), [['Ali', 1320, 1440]]);
+    assert.deepStrictEqual(h.days[1].people.map(p => [p.user.name, p.from, p.to]), [['Ali', 0, 360]]);
+  });
+
+  test('lost time says whose leave it was; open time says which open shift', () => {
+    const open = { id: 'o9', location_id: B, date: TOMORROW, start_time: '08:00:00', end_time: '16:00:00', status: 'open' };
+    const cov = CV.coverage(base({
+      shiftsByUser: { u1: [{ date: TOMORROW, start: '14:00', end: '22:00', locationId: A }] },
+      leaveByUser: { u1: [{ date: TOMORROW }] },
+      openShifts: [open],
+    }));
+    assert.deepStrictEqual(house(cov, A).days[1].lostBy.map(x => [x.user.name, x.from, x.to]), [['Ali', 840, 1320]]);
+    assert.deepStrictEqual(house(cov, B).days[1].openBy.map(x => [x.shift.id, x.from, x.to]), [['o9', 480, 960]]);
+  });
+});
+
+describe('shift changes', () => {
+  test('arrivals and departures in the next 12 hours, and a departure that leaves a house empty', () => {
+    const ev = CV.changes(base({
+      shiftsByUser: {
+        u1: [{ date: TODAY, start: '08:00', end: '16:00', locationId: A }, { date: TODAY, start: '16:00', end: '22:00', locationId: B }],
+        u2: [{ date: TODAY, start: '15:00', end: '23:00', locationId: A }, { date: TOMORROW, start: '07:00', end: '15:00', locationId: A }],
+      },
+    }));
+    assert.deepStrictEqual(ev.map(e => `${e.location.name} ${e.at % 1440} in:${e.ins.map(u => u.name)} out:${e.outs.map(u => u.name)}${e.leavesEmpty ? ' EMPTY' : ''}`), [
+      'Aspen 900 in:Sam out:',
+      'Aspen 960 in: out:Ali',
+      'Birch 960 in:Ali out:',
+      'Birch 1320 in: out:Ali EMPTY',
+      'Aspen 1380 in: out:Sam EMPTY',
+    ]);
+    const last = ev[ev.length - 1];
+    assert.strictEqual(last.nextUser.name, 'Sam', 'next at Aspen is Sam tomorrow morning');
+    assert.strictEqual(last.nextAt % 1440, 420);
+  });
+});
+
+test('an overnight open shift whose hours in the range are covered is not a problem there', () => {
+  const open = { id: 'o5', location_id: B, date: TOMORROW, start_time: '22:00:00', end_time: '06:00:00', status: 'open' };
+  const opts = base({ from: '2026-12-08', days: 1, openShifts: [open],
+    shiftsByUser: { u2: [{ date: '2026-12-08', start: '00:00', end: '08:00', locationId: B }] } });
+  const cov = CV.coverage(opts);
+  assert.strictEqual(cov.openItems.length, 0);
+  assert.strictEqual(house(cov, B).problems, 0);
+  assert.deepStrictEqual(house(cov, B).days[0].openBy, []);
+});
+
+test('a house with no staff is listed for an open shift only in a range that holds it', () => {
+  const open = { id: 'o6', location_id: C, date: TOMORROW, start_time: '08:00:00', end_time: '16:00:00', status: 'open' };
+  const inRange = CV.coverage(base({ openShifts: [open] }));
+  assert.ok(house(inRange, C), 'listed in the week that has the open shift');
+  assert.strictEqual(house(inRange, C).problems, 1);
+  const later = CV.coverage(base({ from: '2026-12-20', openShifts: [open] }));
+  assert.strictEqual(house(later, C), undefined, 'not listed in a week without it');
+});

@@ -126,7 +126,13 @@ function switchTab(name, el){
   if(name==='openshifts')  { populateOsForm(); loadOpenShifts(); }
   if(name==='swaps')       loadAdminSwaps();
   if(name==='leave')       loadLeavePanel();
+  if(name==='overview')    renderOverview();
+  stopClockTick();
+  if(CLOCK_TABS[name]){ CLOCK_TABS[name](); clockTick=setInterval(()=>{ if(!document.hidden && isActive(name)) CLOCK_TABS[name](); }, 60*1000); }
 }
+const CLOCK_TABS={ users:()=>renderPeopleRoster(), locations:()=>renderLocs() };
+let clockTick=null;
+function stopClockTick(){ if(clockTick){ clearInterval(clockTick); clockTick=null; } }
 
 // ══════════════════════════════
 //  DATA
@@ -258,82 +264,102 @@ function nowWhen(abs, nowAbs){
 const nowName = u => escapeHtml(u.name || (u.email||'').split('@')[0]);
 const nowPos  = u => u.position ? `<span class="badge ${POSITIONS.includes(u.position)?u.position.toLowerCase():'pos'}">${escapeHtml(u.position)}</span>` : '';
 
-function nowHouseHTML(h, nowAbs){
-  const loc=h.location;
-  const people=h.onNow.map(p=>`<div class="now-person">
-      <span class="now-pname">${nowName(p.user)}</span>${nowPos(p.user)}
-      <span class="now-until">until ${nowWhen(p.endAbs, nowAbs)}</span>
-    </div>`).join('');
-  const soon=h.soon.length
-    ? `<div class="now-soon">Next: ${h.soon.map(p=>`${nowName(p.user)} at ${nowWhen(p.startAbs, nowAbs)}`).join(' · ')}</div>`
-    : '';
-  const state = h.status==='on' ? `${h.onNow.length} on` : h.status==='empty' ? 'Empty' : '';
-  // Status classes are prefixed "is-": the admin page already has a global
-  // .empty style (for "nothing here" messages) that would otherwise apply.
-  return `<div class="now-house is-${h.status}" onclick="focusNowHouse('${loc.id}')">
-    <div class="now-house-hd">
-      <i class="now-dot is-${h.status}"></i>
-      <span class="now-house-name">${escapeHtml(loc.name)}</span>
-      ${state?`<span class="now-state is-${h.status}">${state}</span>`:''}
-    </div>
-    ${people || (h.status==='empty' ? '<div class="now-nobody">Nobody on shift right now</div>' : '')}
-    ${soon}
-  </div>`;
-}
-
-function renderNow(){
-  const panel=document.getElementById('panel-now');
-  if(!panel || typeof NowView==='undefined') return;
-  const m=nowModel();
-  const c=m.counts;
-  document.getElementById('now-sub').textContent=
-    `${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})} · updated ${new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}`;
-  document.getElementById('now-stats').innerHTML=`
-    <div class="now-stat is-on"><b>${c.people}</b><span>on shift</span></div>
-    <div class="now-stat"><b>${c.housesOn}</b><span>houses staffed</span></div>
-    <div class="now-stat ${c.empty?'is-empty':''}"><b>${c.empty}</b><span>empty</span></div>
-    <div class="now-stat"><b>${c.soon}</b><span>starting soon</span></div>`;
-
-  // Regions in name order, "No region" last. Inside each, empty houses first
-  // so gaps can't be missed, then staffed ones by name.
-  const shown=m.houses.filter(h=>NowView.matches(h, nowSearch));
-  const searching=!!nowSearch.trim();
+// The live board, on the Command center and the Live tab: houses by region
+// ("No region" last), empty houses first, each with who is on until when and
+// who comes next. o: { search, filter: 'all'|'empty'|'on'|'soon'|'other',
+// others: 'summary' (one line for houses with no app staff) | 'rows',
+// click: the function a row calls with the house id }.
+function boardHTML(m, o){
+  const search=o.search||'', searching=!!search.trim();
+  const filter=o.filter||'all';
+  const pass={
+    all:  h=>o.others==='rows' || searching || h.status!=='other',
+    empty:h=>h.status==='empty', on:h=>h.status==='on',
+    soon: h=>h.soon.length>0,    other:h=>h.status==='other',
+  }[filter] || (()=>true);
+  const shown=m.houses.filter(h=>pass(h) && NowView.matches(h, search));
   const regionName=id=>allRegions.find(r=>r.id===id)?.name;
   const groups=new Map();
   for(const h of shown){
-    if(h.status==='other' && !searching) continue;
-    const key=regionName(h.location.region_id) ? h.location.region_id : '';
+    const key=regionName(h.location.region_id)?h.location.region_id:'';
     if(!groups.has(key)) groups.set(key, []);
     groups.get(key).push(h);
   }
   const order=[...groups.keys()].sort((a,b)=>(a===''?1:0)-(b===''?1:0) || String(regionName(a)).localeCompare(String(regionName(b))));
   const rank={empty:0,on:1,other:2};
+  const row=h=>{
+    const next=h.soon[0];
+    const people=h.onNow.map(p=>`<span>${nowName(p.user)} <em>→ ${cmdWhen(p.endAbs, m.nowAbs)}</em></span>`).join('')
+      || (h.status==='empty'?'<span class="wr-b-flag">EMPTY</span>':'<span class="wr-b-flag is-muted">NO APP STAFF</span>');
+    return `<button class="wr-b-row is-${h.status}" onclick="${o.click}('${h.location.id}')">
+      <span class="wr-b-house"><i class="wr-dot is-${h.status}"></i><span>${escapeHtml(h.location.name)}</span></span>
+      <span class="wr-b-people">${people}</span>
+      <span class="wr-b-next${next?'':' is-none'}">${next?`${nowName(next.user)} ${cmdWhen(next.startAbs, m.nowAbs)} · ${cmdDur(next.startAbs-m.nowAbs)}`:'—'}</span>
+    </button>`;
+  };
   let html=order.map(key=>{
-    const hs=groups.get(key).sort((a,b)=>rank[a.status]-rank[b.status] || a.location.name.localeCompare(b.location.name));
-    const on=hs.filter(h=>h.status==='on').length, empty=hs.filter(h=>h.status==='empty').length;
-    return `<section class="now-region">
-      <div class="now-region-hd"><span>${escapeHtml(regionName(key)||'No region')}</span>
-        <span class="now-region-count">${on} staffed${empty?` · <b class="red">${empty} empty</b>`:''}</span></div>
-      <div class="now-houses">${hs.map(h=>nowHouseHTML(h, m.nowAbs)).join('')}</div>
-    </section>`;
+    const hs=groups.get(key).sort((a,b)=>rank[a.status]-rank[b.status] || cmdByName(a,b));
+    const on=hs.filter(h=>h.status==='on').length, staffed=hs.filter(h=>h.status!=='other').length;
+    return `<div class="wr-b-region"><span>${escapeHtml(regionName(key)||'No region')}</span>
+      <span class="${on<staffed?'is-red':''}">${staffed?`${on}/${staffed} covered`:'no app staff'}</span></div>${hs.map(row).join('')}`;
   }).join('');
-  const others=m.houses.filter(h=>h.status==='other');
-  if(!searching && others.length){
-    html+=`<details class="now-others"><summary>Other houses (${others.length}) · no app staff scheduled</summary>
-      <div class="now-others-list">${others.sort((a,b)=>a.location.name.localeCompare(b.location.name))
-        .map(h=>`<span onclick="focusNowHouse('${h.location.id}')">${escapeHtml(h.location.name)}</span>`).join('')}</div></details>`;
-  }
-  if(!html) html=`<div class="empty" style="padding:32px">${searching?'No house or person matches that search.':'Nobody is scheduled right now.'}</div>`;
-  // Every empty house at the very top, whatever region it is in, so a gap is
-  // the first thing on the page.
-  const emptyNow=m.houses.filter(h=>h.status==='empty').sort((a,b)=>a.location.name.localeCompare(b.location.name));
-  if(!searching && emptyNow.length){
-    html=`<div class="now-alert"><b>${emptyNow.length} empty right now:</b> ${emptyNow
-      .map(h=>`<span onclick="focusNowHouse('${h.location.id}')">${escapeHtml(h.location.name)}</span>`).join('')}</div>`+html;
-  }
-  document.getElementById('now-list').innerHTML=html;
+  if(html) html='<div class="wr-b-cols"><span>HOUSE</span><span>ON SHIFT → UNTIL</span><span>NEXT IN 2 H</span></div>'+html;
+  else html=`<div class="wr-empty">${searching?'No house or person matches that search.':
+    {empty:'No house is empty right now.', on:'Nobody is on shift right now.', soon:'Nobody starts in the next 2 hours.', other:'Every house has app staff.'}[filter]||'No houses with app staff yet.'}</div>`;
+  const others=m.houses.filter(h=>h.status==='other').length;
+  if(o.others==='summary' && !searching && others)
+    html+=`<div class="wr-b-others">${others} other ${others===1?'house has':'houses have'} no app staff scheduled · <button class="wr-link" onclick="switchTab('now')">see them on Live</button></div>`;
+  return html;
+}
+
+let nowFilter='all';
+function setNowFilter(f){ nowFilter=f; renderNow(); }
+
+function renderNow(){
+  const panel=document.getElementById('panel-now');
+  if(!panel || typeof NowView==='undefined') return;
+  const m=nowModel(), c=m.counts;
+  const tracked=m.houses.filter(h=>h.status!=='other').length;
+  const others=m.houses.length-tracked;
+  const soonN=m.houses.filter(h=>h.soon.length).length;
+  const chip=(f,label,n,tone)=>`<button class="wr-chip${nowFilter===f?' active':''}${tone&&n?' is-'+tone:''}" role="tab" aria-selected="${nowFilter===f}" onclick="setNowFilter('${f}')">${label}<b>${n}</b></button>`;
+  document.getElementById('now-chips').innerHTML=
+      chip('all','All houses',m.houses.length)
+    + chip('empty','Empty',c.empty,'red')
+    + chip('on','On shift',c.housesOn,'accent')
+    + chip('soon','Starting ≤ 2 h',soonN,'blue')
+    + chip('other','No app staff',others);
+  document.getElementById('now-list').innerHTML=boardHTML(m,{ search:nowSearch, filter:nowFilter, others:'rows', click:'focusNowHouse' });
+  document.getElementById('now-board-sum').textContent=`${c.people} ${c.people===1?'person':'people'} on · ${c.housesOn} of ${tracked} houses`;
+  renderNowChanges(m);
   updateHouseMap(nowMapState, m);
 }
+
+// Who arrives and who leaves in the next 12 hours, flagging a departure
+// that leaves a house with nobody from the app.
+function renderNowChanges(m){
+  const ev=CommandView.changes({ now:new Date(), users:allUsers, locations:allLocs,
+    shiftsByUser:allShifts, basesByUser:allSchedules, suppressedByUser:allSuppressed,
+    leaveByUser:allCallOffs, payWeekOf, hours:12 });
+  const q=nowSearch.trim().toLowerCase();
+  const shown=q?ev.filter(e=>q.split(/\s+/).every(w=>[e.location.name,...e.ins.map(u=>u.name),...e.outs.map(u=>u.name)].join(' ').toLowerCase().includes(w))):ev;
+  const empties=ev.filter(e=>e.leavesEmpty).length;
+  const sum=document.getElementById('now-chg-sum');
+  sum.textContent=ev.length?`${ev.length} ${ev.length===1?'change':'changes'}${empties?` · ${empties} leave a house empty`:''}`:'none';
+  sum.className=empties?'is-red':'';
+  document.getElementById('now-changes').innerHTML=shown.length?shown.map(e=>`<div class="wr-chg-row${e.leavesEmpty?' is-empty':''}">
+      <span class="wr-chg-time"><b>${cmdWhen(e.at, m.nowAbs)}</b><em>in ${cmdDur(e.at-m.nowAbs)}</em></span>
+      <button class="wr-chg-house" onclick="focusNowHouse('${e.location.id}')">${escapeHtml(e.location.name)}</button>
+      <span class="wr-chg-what">${e.ins.map(u=>`<span class="in">${nowName(u)} in</span>`).join('')}${e.outs.map(u=>`<span class="out">${nowName(u)} out</span>`).join('')}${
+        e.leavesEmpty?`<span class="wr-b-flag">EMPTY${e.nextAt?` until ${cmdWhen(e.nextAt, m.nowAbs)}`:''}</span>`:''}</span>
+    </div>`).join(''):`<div class="wr-empty">${q?'No shift change matches that search.':'No shift changes in the next 12 hours.'}</div>`;
+}
+
+function mapShowAll(st){
+  const pts=Object.values(st.markers).map(mk=>mk.getLatLng());
+  if(st.map && pts.length) st.map.fitBounds(pts,{ padding:[30,30], maxZoom:13 });
+}
+function nowMapShowAll(){ mapShowAll(nowMapState); }
 
 // The Live tab's search box and the top bar's FIND box share one search.
 function onNowSearch(v){
@@ -474,6 +500,7 @@ function focusHouseOn(st, id){
 // Tapping a house in the list shows it on the map (switching to the map on phones).
 // Waits for the map and its pins (the map library loads on first use).
 async function focusNowHouse(id){
+  if(!isActive('now')) switchTab('now');
   if(document.getElementById('now-layout').dataset.view!=='map' && window.matchMedia('(max-width:980px)').matches) await setNowView('map');
   else await updateHouseMap(nowMapState, nowModel());
   focusHouseOn(nowMapState, id);
@@ -642,40 +669,9 @@ function renderCmdAlert(m){
 }
 
 function renderCmdBoard(m){
-  const searching=!!nowSearch.trim();
-  const shown=m.houses.filter(h=>(searching || h.status!=='other') && NowView.matches(h, nowSearch));
-  const regionName=id=>allRegions.find(r=>r.id===id)?.name;
-  const groups=new Map();
-  for(const h of shown){
-    const key=regionName(h.location.region_id)?h.location.region_id:'';
-    if(!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(h);
-  }
-  const order=[...groups.keys()].sort((a,b)=>(a===''?1:0)-(b===''?1:0) || String(regionName(a)).localeCompare(String(regionName(b))));
-  const rank={empty:0,on:1,other:2};
-  const row=h=>{
-    const next=h.soon[0];
-    const people=h.onNow.map(p=>`<span>${nowName(p.user)} <em>→ ${cmdWhen(p.endAbs, m.nowAbs)}</em></span>`).join('')
-      || (h.status==='empty'?'<span class="wr-b-flag">EMPTY</span>':'<span class="wr-b-flag" style="color:var(--wr-muted)">NO APP STAFF</span>');
-    return `<button class="wr-b-row is-${h.status}" onclick="cmdFocusHouse('${h.location.id}')">
-      <span class="wr-b-house"><i class="wr-dot is-${h.status}"></i><span>${escapeHtml(h.location.name)}</span></span>
-      <span class="wr-b-people">${people}</span>
-      <span class="wr-b-next${next?'':' is-none'}">${next?`${nowName(next.user)} ${cmdWhen(next.startAbs, m.nowAbs)} · ${cmdDur(next.startAbs-m.nowAbs)}`:'—'}</span>
-    </button>`;
-  };
-  let html=order.map(key=>{
-    const hs=groups.get(key).sort((a,b)=>rank[a.status]-rank[b.status] || cmdByName(a,b));
-    const on=hs.filter(h=>h.status==='on').length, staffed=hs.filter(h=>h.status!=='other').length;
-    return `<div class="wr-b-region"><span>${escapeHtml(regionName(key)||'No region')}</span>
-      <span class="${on<staffed?'is-red':''}">${on}/${staffed} covered</span></div>${hs.map(row).join('')}`;
-  }).join('');
-  if(html) html='<div class="wr-b-cols"><span>HOUSE</span><span>ON SHIFT → UNTIL</span><span>NEXT IN 2 H</span></div>'+html;
-  else html=`<div class="wr-empty">${searching?'No house or person matches that search.':'No houses with app staff yet.'}</div>`;
-  const others=m.houses.filter(h=>h.status==='other').length;
-  if(!searching && others) html+=`<div class="wr-b-others">${others} other ${others===1?'house has':'houses have'} no app staff scheduled · <button class="wr-link" onclick="switchTab('now')">see them on Live</button></div>`;
-  document.getElementById('cmd-board').innerHTML=html;
-  const tracked=m.houses.filter(h=>h.status!=='other').length;
-  document.getElementById('cmd-live-sum').textContent=`${m.counts.people} ${m.counts.people===1?'person':'people'} · ${m.counts.housesOn} of ${tracked} houses`;
+  document.getElementById("cmd-board").innerHTML=boardHTML(m,{ search:nowSearch, others:"summary", click:"cmdFocusHouse" });
+  const tracked=m.houses.filter(h=>h.status!=="other").length;
+  document.getElementById("cmd-live-sum").textContent=`${m.counts.people} ${m.counts.people===1?"person":"people"} · ${m.counts.housesOn} of ${tracked} houses`;
 }
 
 function cmdCellTip(name, d){
@@ -827,11 +823,7 @@ async function cmdFocusHouse(id){
   await updateHouseMap(cmdMapState, nowModel());
   focusHouseOn(cmdMapState, id);
 }
-function cmdMapShowAll(){
-  const st=cmdMapState;
-  const pts=Object.values(st.markers).map(mk=>mk.getLatLng());
-  if(st.map && pts.length) st.map.fitBounds(pts,{ padding:[30,30], maxZoom:13 });
-}
+function cmdMapShowAll(){ mapShowAll(cmdMapState); }
 
 async function cmdApproveLeave(id, btn){
   btn.disabled=true;
@@ -994,6 +986,7 @@ function computePayForShifts(shifts,schedules,ymds,userId){
     hrs:   r1.totalHrs+r2.totalHrs,
     ot:    r1.totalOt +r2.totalOt,
     count: r1.rows.length+r2.rows.length,
+    w1Hrs: r1.totalHrs, w2Hrs: r2.totalHrs, w1Ot: r1.totalOt, w2Ot: r2.totalOt,
   };
 }
 
@@ -1008,8 +1001,7 @@ function changeOverviewPP(dir){
 }
 
 function renderOverview(){
-  const periods=getPayPeriods();
-  // Build the period for this offset dynamically (not limited to loaded periods array)
+  // The pay period at this offset from today (not limited to loaded periods).
   const anchor=new Date(PP_ANCHOR+'T00:00:00');
   const today=new Date(); today.setHours(0,0,0,0);
   const diffDays=Math.round((today-anchor)/86400000);
@@ -1021,29 +1013,41 @@ function renderOverview(){
   for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1)) ymds.push(toYMD(new Date(d)));
 
   document.getElementById('pp-label').textContent=`${fmtShort(start)} – ${fmtShort(end)}`;
-  const today2=new Date(); today2.setHours(0,0,0,0);
-  const isCurr=overviewPPOffset===0, isFut=start>today2;
+  const isCurr=overviewPPOffset===0, isFut=start>today;
+  const day=Math.round((today-start)/86400000)+1;
   document.getElementById('ov-period-desc').textContent=isCurr
-    ?'Current pay period — all employees'
-    :isFut?`${overviewPPOffset} period${overviewPPOffset>1?'s':''} ahead — all employees`
-    :`${Math.abs(overviewPPOffset)} period${Math.abs(overviewPPOffset)>1?'s':''} ago — all employees`;
+    ?`This pay period · day ${day} of 14 · worked so far plus what is still scheduled`
+    :isFut?`${overviewPPOffset} period${overviewPPOffset>1?'s':''} ahead · from the schedule`
+    :`${Math.abs(overviewPPOffset)} period${Math.abs(overviewPPOffset)>1?'s':''} ago`;
 
-  const rows=allUsers.map(u=>{
-    const shifts=allShifts[u.id]||[];
-    const sched=allSchedules[u.id]||[];
-    const {pay,hrs,ot,count}=computePayForShifts(shifts,sched,ymds,u.id);
-    return `<tr>
-      <td class="stack-full"><div style="display:flex;align-items:center;gap:10px">${makeAvatar(u.name||u.email.split('@')[0])}<div><div style="font-weight:600">${escapeHtml(u.name||u.email.split('@')[0])}</div></div></div></td>
-      <td class="mono" data-label="Hours">${hrs.toFixed(1)} hrs</td>
-      <td class="mono" data-label="Overtime" style="color:${ot>0?'var(--orange)':'var(--muted)'}">${ot.toFixed(1)} hrs</td>
-      <td class="mono" data-label="Est. pay" style="color:var(--green);font-weight:700">${formatPay(pay)}</td>
-      <td class="mono" data-label="Shifts">${count}</td>
+  const locName=id=>allLocs.find(l=>l.id===id)?.name;
+  const rows=allUsers.map(u=>({ u, ...computePayForShifts(allShifts[u.id]||[], allSchedules[u.id]||[], ymds, u.id) }))
+    .filter(r=>r.u.is_active!==false || r.hrs>0)
+    .sort((a,b)=>b.hrs-a.hrs || String(a.u.name).localeCompare(String(b.u.name)));
+  const tot=rows.reduce((t,r)=>({ hrs:t.hrs+r.hrs, ot:t.ot+r.ot, pay:t.pay+r.pay, count:t.count+r.count }), { hrs:0, ot:0, pay:0, count:0 });
+  const withOt=rows.filter(r=>r.ot>0);
+  const kpi=(cls,label,val,sub)=>`<div class="wr-kpi ${cls}"><span class="k-label">${label}</span><span class="k-val">${val}</span><span class="k-sub">${escapeHtml(sub)}</span></div>`;
+  document.getElementById('overview-stats').innerHTML=
+      kpi('','Hours',tot.hrs.toFixed(1),`${rows.filter(r=>r.hrs>0).length} people with hours`)
+    + kpi(tot.ot?'is-amber':'','Overtime hours',tot.ot.toFixed(1),withOt.length?cmdListShort(withOt.map(r=>r.u.name||'?'),2):`nobody over ${OT_THRESH} h a week`)
+    + kpi('is-accent','Estimated pay',formatPay(tot.pay),'before taxes and deductions')
+    + kpi('','Shifts',tot.count,'in this period');
+
+  const scale=Math.max(2*OT_THRESH, ...rows.map(r=>r.hrs));
+  const pct=v=>(v/scale*100).toFixed(2)+'%';
+  const h=v=>v?v.toFixed(1):'<span class="wr-dim">0</span>';
+  document.getElementById('overview-tbody').innerHTML=rows.map(r=>{
+    const u=r.u, meta=[u.position, locName(u.location_id)].filter(Boolean).map(escapeHtml).join(' · ');
+    return `<tr class="wr-pay-row" onclick="openUserDashboard('${u.id}')" title="Open ${escapeHtml(u.name||'')}'s schedule and pay">
+      <td class="stack-full"><b>${escapeHtml(u.name||(u.email||'').split('@')[0])}</b>${u.is_active===false?' <span class="wr-tag">inactive</span>':''}<em>${meta}</em></td>
+      <td class="num" data-label="Week 1">${h(r.w1Hrs)}${r.w1Ot>0?`<small> +${r.w1Ot.toFixed(1)} OT</small>`:''}</td>
+      <td class="num" data-label="Week 2">${h(r.w2Hrs)}${r.w2Ot>0?`<small> +${r.w2Ot.toFixed(1)} OT</small>`:''}</td>
+      <td class="wr-pay-tot" data-label="Total"><span class="wr-pay-barcell"><span class="wr-pay-bar"><i style="width:${pct(r.hrs-r.ot)}"></i><i class="ot" style="width:${pct(r.ot)}"></i></span><b>${r.hrs.toFixed(1)}</b></span></td>
+      <td class="num${r.ot>0?' is-ot':''}" data-label="Overtime">${h(r.ot)}</td>
+      <td class="num is-pay" data-label="Est. pay">${formatPay(r.pay)}</td>
+      <td class="num" data-label="Shifts">${r.count}</td>
     </tr>`;
-  });
-
-  adminCountUp(document.getElementById('ov-users'), allUsers.length, 400, 'int');
-  adminCountUp(document.getElementById('ov-open-shifts'), openShiftsPendingCount, 400, 'int');
-  document.getElementById('overview-tbody').innerHTML=rows.join('')||'<tr><td colspan="5" class="empty">No employees yet</td></tr>';
+  }).join('')||'<tr><td colspan="7" class="wr-empty">No employees yet</td></tr>';
 }
 
 // ══════════════════════════════
@@ -1051,47 +1055,96 @@ function renderOverview(){
 // ══════════════════════════════
 const POSITIONS = ['SRC','DSP','PRN'];
 
+// ── People: a roster with where everyone is right now and this week's hours ──
+let peopleFilter='active', peopleSearch='';
+function setPeopleFilter(f){ peopleFilter=f; renderPeopleRoster(); }
+function onPeopleSearch(v){ peopleSearch=v; renderPeopleRoster(); }
+
+// This pay week's hours (Sunday to Saturday): worked plus still scheduled.
+function weekHoursFor(u){
+  const sun=PayEngine.weekSundayOf(PayEngine.ymd(new Date()));
+  const ymds=Array.from({length:7},(_,i)=>PayEngine.addDays(sun,i));
+  const prepared=preparedSegmentsForUser(allShifts[u.id]||[], allSchedules[u.id]||[], ymds, u.id);
+  const r=PayEngine.computePay(prepared.filter(s=>s.payWeek===sun), payOptionsFor(u.id));
+  return { hrs:r.totalHrs, ot:r.totalOt };
+}
+
+function renderPeopleRoster(){
+  const el=document.getElementById('people-roster');
+  if(!el) return;
+  const m=typeof NowView!=='undefined'?nowModel():null;
+  const where={};   // user id -> what they're doing now / next
+  if(m) for(const h of m.houses){
+    for(const p of h.onNow) where[p.user.id]={ on:true, loc:h.location, abs:p.endAbs };
+    for(const p of h.soon){
+      const w=where[p.user.id];
+      if(!w || (!w.on && p.startAbs<w.abs)) where[p.user.id]={ on:false, loc:h.location, abs:p.startAbs };
+    }
+  }
+  const today=toYMD(new Date());
+  const leaveOf=u=>{
+    const today_=(allCallOffs[u.id]||[]).filter(l=>String(l.date).slice(0,10)===today);
+    if(!today_.length || !m) return null;
+    for(const l of today_){
+      if(l.start_time && l.end_time){
+        const r=PayEngine.absRange({ date:today, start:String(l.start_time).slice(0,5), end:String(l.end_time).slice(0,5) });
+        if(r.start<=m.nowAbs && m.nowAbs<r.end) return { now:true, until:r.end };
+      } else if(!(parseFloat(l.hours_requested)>0)) return { now:true, until:null };
+    }
+    return { now:false };
+  };
+  const locName=id=>allLocs.find(l=>l.id===id)?.name||'';
+  const rows=allUsers.map(u=>({ u, w:where[u.id], leave:leaveOf(u), wk:u.is_active===false?{hrs:0,ot:0}:weekHoursFor(u) }));
+  const active=rows.filter(r=>r.u.is_active!==false);
+  const counts={ active:active.length, on:active.filter(r=>r.w?.on).length, ot:active.filter(r=>r.wk.ot>0).length,
+    nohome:active.filter(r=>r.u.role!=='admin' && !r.u.location_id).length, inactive:rows.length-active.length };
+  const pass={ active:r=>r.u.is_active!==false, on:r=>r.u.is_active!==false && r.w?.on, ot:r=>r.u.is_active!==false && r.wk.ot>0,
+    nohome:r=>r.u.is_active!==false && r.u.role!=='admin' && !r.u.location_id, inactive:r=>r.u.is_active===false }[peopleFilter];
+  const q=peopleSearch.trim().toLowerCase();
+  const hay=r=>[r.u.name, r.u.email, r.u.position, locName(r.u.location_id)].join(' ').toLowerCase();
+  const shown=rows.filter(r=>pass(r) && (!q || q.split(/\s+/).every(w=>hay(r).includes(w))))
+    .sort((a,b)=>(b.w?.on?1:0)-(a.w?.on?1:0) || String(a.u.name).localeCompare(String(b.u.name)));
+  const chip=(f,label,n,tone)=>`<button class="wr-chip${peopleFilter===f?' active':''}${tone&&n?' is-'+tone:''}" role="tab" aria-selected="${peopleFilter===f}" onclick="setPeopleFilter('${f}')">${label}<b>${n}</b></button>`;
+  document.getElementById('people-chips').innerHTML=
+      chip('active','Active',counts.active)+chip('on','On shift now',counts.on,'accent')+chip('ot','Overtime this week',counts.ot,'amber')
+    + chip('nohome','No home house',counts.nohome,'amber')+chip('inactive','Inactive',counts.inactive);
+  const nowAbs=m?.nowAbs;
+  el.innerHTML=shown.length?shown.map(r=>{
+    const u=r.u;
+    const now=u.is_active===false?'<span class="wr-dim">—</span>'
+      :r.w?.on?`<span class="is-on">On at ${escapeHtml(r.w.loc.name)}</span><em>until ${cmdWhen(r.w.abs, nowAbs)}</em>`
+      :r.leave?.now?`<span class="is-leave">On leave</span><em>${r.leave.until?`until ${cmdWhen(r.leave.until, nowAbs)}`:'all day'}</em>`
+      :r.w?`<span>Next: ${escapeHtml(r.w.loc.name)}</span><em>${cmdWhen(r.w.abs, nowAbs)}${r.leave?' · leave today':''}</em>`
+      :r.leave?'<span class="wr-dim">Off</span><em>leave today</em>'
+      :'<span class="wr-dim">Off</span>';
+    return `<div class="wr-pp-row${u.is_active===false?' is-inactive':''}">${userRowHTML(u, `
+      <span class="wr-pp-cell wr-pp-home"><em>Home</em>${escapeHtml(locName(u.location_id))||(u.role==='admin'?'<span class="wr-dim">—</span>':'<span class="is-warn">none set</span>')}</span>
+      <span class="wr-pp-cell wr-pp-now"><em>Now</em>${now}</span>
+      <span class="wr-pp-cell wr-pp-wk${r.wk.ot>0?' is-ot':''}"><em>This week</em>${u.is_active===false?'<span class="wr-dim">—</span>':`${r.wk.hrs.toFixed(1)} h${r.wk.ot>0?` · ${r.wk.ot.toFixed(1)} OT`:''}`}</span>`)}</div>`;
+  }).join(''):`<div class="wr-empty">${q?'Nobody matches that search.':'Nobody here.'}</div>`;
+  document.getElementById('people-sum').textContent=`${shown.length} shown · ${counts.active} active`;
+}
+
 function renderUsers(){
-  const byLoc={}, unassigned=[];
-  for(const u of allUsers){
-    if(u.location_id){ (byLoc[u.location_id]||(byLoc[u.location_id]=[])).push(u); }
-    else unassigned.push(u);
-  }
-  const activeCount = allUsers.filter(u => u.is_active !== false).length;
-
-  let html='';
-  for(const loc of allLocs){
-    const users=byLoc[loc.id];
-    if(!users||!users.length) continue;
-    html+=`<div style="display:flex;align-items:center;gap:8px;padding:14px 0 8px">
-      <div style="width:12px;height:12px;border-radius:3px;background:${loc.color};flex-shrink:0"></div>
-      <span style="font-weight:700;font-size:15px">${escapeHtml(loc.name)}</span>
-      <span style="font-size:11px;font-family:var(--mono);color:var(--muted)">${users.length} employee${users.length>1?'s':''}</span>
+  const root=document.getElementById('users-grouped-content');
+  // Built once, so typing in the search or the Create Account form is never wiped
+  // by a refresh; after that only the roster is redrawn.
+  if(!document.getElementById('people-roster')){
+    root.innerHTML=`
+    <div class="wr-toolbar">
+      <div class="wr-chips" id="people-chips" role="tablist" aria-label="Show"></div>
+      <input type="search" class="wr-search" placeholder="Search name, email, house…" oninput="onPeopleSearch(this.value)" autocomplete="off" aria-label="Search people"/>
     </div>
-    <div class="card" style="padding:0;margin-bottom:20px">${users.map(userRowHTML).join('')}</div>`;
-  }
-  if(unassigned.length){
-    html+=`<div style="display:flex;align-items:center;gap:8px;padding:14px 0 8px">
-      <div style="width:12px;height:12px;border-radius:3px;background:var(--border2);flex-shrink:0"></div>
-      <span style="font-weight:700;font-size:15px;color:var(--muted)">Unassigned</span>
-      <span style="font-size:11px;font-family:var(--mono);color:var(--dim)">${unassigned.length} employee${unassigned.length>1?'s':''}</span>
-    </div>
-    <div class="card" style="padding:0;margin-bottom:20px">${unassigned.map(userRowHTML).join('')}</div>`;
-  }
-  if(!allUsers.length) html='<div class="empty">No users yet</div>';
-
-  document.getElementById('users-grouped-content').innerHTML=`
-    <div class="sec-hd">
-      <div><h2>Users</h2><p>${activeCount} active employees · create, edit, schedule, and review from one page</p></div>
-    </div>
-    <div class="admin-users-layout">
-      <section class="users-main">
-        <div class="section-label">Employees by house</div>
-        ${html}
+    <div class="admin-users-layout wr-desk">
+      <section class="wr-card users-main" aria-labelledby="people-h">
+        <div class="wr-card-hd"><h2 id="people-h">Roster</h2><span id="people-sum"></span></div>
+        <div id="people-roster" class="wr-desk-list"></div>
       </section>
       <aside class="users-side">
-        <div class="section-label">Create Account</div>
-        <div class="card account-card">
+        <section class="wr-card" aria-labelledby="new-acct-h">
+        <div class="wr-card-hd"><h2 id="new-acct-h">Create account</h2></div>
+        <div class="account-card wr-form">
+
           <div class="form-group"><label>Full name</label><input type="text" id="new-name" placeholder="John Smith"/></div>
           <div class="form-group"><label>Email</label><input type="email" id="new-email" placeholder="john@email.com"/></div>
           <div class="form-group"><label>Password</label><input type="password" id="new-pass" placeholder="Temporary password"/></div>
@@ -1127,14 +1180,17 @@ function renderUsers(){
           </div>
           <div id="create-result" class="inline-result"></div>
         </div>
-
+        </section>
       </aside>
     </div>`;
+  }
   populateNewLocationSelect();
+  renderPeopleRoster();
 }
 
-function userRowHTML(u){
-  const safeName=(u.name||u.email.split('@')[0]).replace(/'/g,"\\'");
+function userRowHTML(u, extra=''){
+  // A JS string inside an HTML attribute: escape for JS first, then for HTML.
+  const safeName=escapeHtml((u.name||u.email.split('@')[0]).replace(/\\/g,'\\\\').replace(/'/g,"\\'"));
   const inactive = u.is_active === false;
   return `<div class="user-row${inactive?' is-inactive':''}">
     <div class="user-row-main">
@@ -1151,6 +1207,7 @@ function userRowHTML(u){
         <div class="user-row-email">${escapeHtml(u.email)}</div>
       </div>
     </div>
+    ${extra}
     <div class="user-row-actions">
       ${!inactive?`<button class="btn btn-ghost btn-sm" onclick="openUserDashboard('${u.id}')">View</button>`:''}
       <button class="btn btn-ghost btn-sm" onclick="openEditUserModal('${u.id}')">Edit</button>
@@ -2007,108 +2064,102 @@ function travelChipHTML(l){
   return `<div class="loc-travel">🚗 Drive times pending</div>`;
 }
 
+// ── Houses & regions: every house in one dense list per region, with who is on
+// now, its home staff, rate, consumers, specialist and map pin. ──
+let locFilter='all', locSearch='';
+function setLocFilter(f){ locFilter=f; renderLocs(); }
+function onLocSearch(v){ locSearch=v; renderLocs(); }
+
 function renderLocs(){
   const container=document.getElementById('locs-container');
   if(!container) return;
+  const kpis=document.getElementById('locs-kpis'), chips=document.getElementById('locs-chips');
 
   if(!allLocs.length && !allRegions.length){
-    container.innerHTML=`<div class="loc-root-empty">
-      <div class="loc-root-empty-icon">🏠</div>
-      <div class="loc-root-empty-title">No locations yet</div>
-      <div class="loc-root-empty-sub">Start by creating a region, then add locations to it</div>
-      <button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="openRegionModal()">＋ Create first region</button>
-    </div>`;
+    if(kpis) kpis.innerHTML='';
+    if(chips) chips.innerHTML='';
+    container.innerHTML=`<div class="wr-card"><div class="wr-empty">No houses yet. Start with a region: <button class="wr-link" onclick="openRegionModal()">create the first region</button>, then add houses to it.</div></div>`;
     return;
   }
 
-  const byRegion={};
-  const unassigned=[];
-  for(const loc of allLocs){
-    if(loc.region_id){ (byRegion[loc.region_id]=byRegion[loc.region_id]||[]).push(loc); }
-    else { unassigned.push(loc); }
-  }
+  const m=typeof NowView!=='undefined'?nowModel():null;
+  const live={}; if(m) for(const h of m.houses) live[h.location.id]=h;
+  const staff={};
+  for(const u of allUsers) if(u.is_active!==false && u.location_id) (staff[u.location_id]=staff[u.location_id]||[]).push(u);
+  const noPin=l=>l.lat==null||l.lng==null;
+  const tests={
+    all:()=>true,
+    empty:l=>live[l.id]?.status==='empty',
+    pin:noPin,
+    region:l=>!l.region_id,
+    spec:l=>!l.specialist_id,
+  };
+  const n=f=>allLocs.filter(tests[f]).length;
+  const chip=(f,label,tone)=>{ const c=n(f); return (f==='all'||c||locFilter===f)
+    ?`<button class="wr-chip${locFilter===f?' active':''}${tone&&c?' is-'+tone:''}" role="tab" aria-selected="${locFilter===f}" onclick="setLocFilter('${f}')">${label}<b>${c}</b></button>`:''; };
+  if(chips) chips.innerHTML=chip('all','All houses')+chip('empty','Empty now','red')+chip('pin','No map pin','amber')
+    +(allRegions.length?chip('region','No region','amber'):'')+chip('spec','No specialist');
 
-  let html='';
-  for(const region of allRegions){
-    const locs=byRegion[region.id]||[];
-    const addrHtml=region.office_address
-      ?`<div class="region-haddr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px;flex-shrink:0"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>${region.office_address}</div>`
-      :'';
-    const cardsHtml=locs.length
-      ?locs.map(l=>renderLocCard(l)).join('')
-      :`<div class="loc-empty-region">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width:32px;height:32px"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-          <div style="font-size:12px">No locations in this region yet</div>
-          <button class="btn btn-ghost btn-xs" onclick="openLocModal(null,'${region.id}')">＋ Add Location</button>
-        </div>`;
-    html+=`<div class="region-group">
-      <div class="region-header">
-        <div class="region-header-left">
-          <div class="region-title">Region</div>
-          <div class="region-hname">${region.name}</div>
-          ${addrHtml}
-        </div>
-        <div class="region-header-right">
-          <span class="region-count">${locs.length} location${locs.length===1?'':'s'}</span>
-          <button class="btn btn-ghost btn-xs" onclick="openRegionModal('${region.id}')">Edit</button>
-          <button class="btn btn-ghost btn-xs" onclick="openLocModal(null,'${region.id}')">＋ Add</button>
-        </div>
-      </div>
-      <div class="loc-grid">${cardsHtml}</div>
-    </div>`;
-  }
+  const tracked=m?m.houses.filter(h=>h.status!=='other').length:0;
+  const pinless=allLocs.filter(noPin);
+  const staffed=allUsers.filter(u=>u.is_active!==false && u.role!=='admin');
+  const kpi=(cls,label,val,sub)=>`<div class="wr-kpi ${cls}"><span class="k-label">${label}</span><span class="k-val">${val}</span><span class="k-sub">${escapeHtml(sub)}</span></div>`;
+  if(kpis) kpis.innerHTML=
+      kpi('','Houses',allLocs.length,`in ${allRegions.length} region${allRegions.length===1?'':'s'}`)
+    + kpi(m&&m.counts.empty?'is-red':'is-accent','Covered now',m?`${m.counts.housesOn}/${tracked}`:'—',m&&m.counts.empty?`${m.counts.empty} with app staff are empty`:'houses with app staff')
+    + kpi(pinless.length?'is-amber':'','No map pin',pinless.length,pinless.length?cmdListShort(pinless.map(l=>l.name),2):'every house is on the map')
+    + kpi('','Staff with a home',`${staffed.filter(u=>u.location_id).length}/${staffed.length}`,'active staff');
 
-  if(unassigned.length){
-    html+=`<div class="region-group unassigned-group">
-      <div class="region-header">
-        <div class="region-header-left">
-          <div class="region-title">Unassigned</div>
-          <div class="region-hname" style="color:var(--muted)">No Region</div>
-        </div>
-        <span class="region-count">${unassigned.length}</span>
-      </div>
-      <div class="loc-grid">${unassigned.map(l=>renderLocCard(l)).join('')}</div>
-    </div>`;
-  }
+  const q=locSearch.trim().toLowerCase();
+  const regionName=id=>allRegions.find(r=>r.id===id)?.name||'';
+  const hay=l=>[l.name, l.address, l.specialist_name, regionName(l.region_id), ...(staff[l.id]||[]).map(u=>u.name)].join(' ').toLowerCase();
+  const shown=allLocs.filter(l=>tests[locFilter](l) && (!q || q.split(/\s+/).every(w=>hay(l).includes(w))));
+  const filtering=locFilter!=='all'||!!q;
 
-  if(!allRegions.length && !unassigned.length){
-    html=`<div class="loc-root-empty">
-      <div class="loc-root-empty-icon">🏠</div>
-      <div class="loc-root-empty-title">No locations yet</div>
-      <div class="loc-root-empty-sub">Add your first location to get started</div>
-    </div>`;
-  }
+  const groups=[...allRegions].sort((a,b)=>String(a.name).localeCompare(String(b.name)))
+    .map(r=>({ region:r, locs:shown.filter(l=>l.region_id===r.id) }));
+  const loose=shown.filter(l=>!l.region_id || !allRegions.some(r=>r.id===l.region_id));
+  if(loose.length) groups.push({ region:null, locs:loose });
 
-  container.innerHTML=html;
+  const cols='<div class="wr-h-cols"><span>HOUSE</span><span>NOW</span><span>STAFF</span><span>RATE</span><span>CONSUMERS</span><span>SPECIALIST</span><span>MAP</span><span></span></div>';
+  const html=groups.filter(g=>g.locs.length || (!filtering && g.region)).map(g=>{
+    const r=g.region;
+    const rows=g.locs.sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(l=>locRowHTML(l, live[l.id], staff[l.id]||[], m)).join('')
+      || `<div class="wr-empty">No houses in this region yet.</div>`;
+    const head=r
+      ?`<h2>${escapeHtml(r.name)}</h2><span>${g.locs.length} house${g.locs.length===1?'':'s'}${r.office_address?` · office ${escapeHtml(r.office_address)}`:''}</span>
+        <span class="wr-h-hdact"><button class="wr-btn wr-sm" onclick="openRegionModal('${r.id}')">Edit region</button><button class="wr-btn wr-sm" onclick="openLocModal(null,'${r.id}')">＋ House</button></span>`
+      :`<h2>No region</h2><span>${g.locs.length} house${g.locs.length===1?'':'s'}${allRegions.length?' · edit a house to give it a region':''}</span>`;
+    return `<section class="wr-card wr-h-group"><div class="wr-card-hd">${head}</div>${cols}${rows}</section>`;
+  }).join('');
+  container.innerHTML=html||`<div class="wr-card"><div class="wr-empty">${q?'No house matches that search.':'No house fits that filter.'}</div></div>`;
 }
 
-function renderLocCard(l){
-  const rate=parseFloat(l.rate).toFixed(2);
-  const specialist=l.specialist_name||null;
-  const consumers=l.consumer_count||0;
-  const addrBtn=l.address
-    ?`<div class="loc-addr-row"><button data-addr="${escapeHtml(l.address.replace(/"/g,'&quot;'))}" onclick="openMapAddress(this.dataset.addr)" style="display:inline-flex;align-items:center;gap:5px;color:var(--accent);background:none;border:none;cursor:pointer;font-size:11px;font-family:var(--mono);padding:0;max-width:100%;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px;flex-shrink:0"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(l.address)}</span></button></div>`
-    :'';
-  const posType=l.position_type||'none';
-  const posLabel={'tc':'TC','src':'SRC','dsp':'DSP'}[posType]||null;
-  const posBadge=posLabel?`<span style="background:rgba(255,255,255,.12);color:#fff;border-radius:3px;font-size:9px;font-family:var(--mono);padding:1px 5px;margin-left:4px">${posLabel}</span>`:'';
-  const gtype=l.gender_type||'mixed';
-  const gBadge=gtype==='male'?`<span style="background:rgba(56,189,248,.15);color:#38bdf8;border-radius:3px;font-size:9px;font-family:var(--mono);padding:1px 5px;margin-left:4px">♂ Male</span>`:gtype==='female'?`<span style="background:rgba(244,114,182,.15);color:#f472b6;border-radius:3px;font-size:9px;font-family:var(--mono);padding:1px 5px;margin-left:4px">♀ Female</span>`:'';
-  return `<div class="loc-card">
-    <div class="loc-card-accent" style="background:${l.color}"></div>
-    <div class="loc-card-content">
-      <div class="loc-card-top">
-        <div class="loc-card-name">${escapeHtml(l.name)}${posBadge}${gBadge}</div>
-        <button class="btn btn-ghost btn-xs" onclick="openLocModal('${l.id}')">Edit</button>
-      </div>
-      <div class="loc-stats">
-        <div class="loc-stat"><span>Pay rate</span><b class="green">$${rate}/hr</b></div>
-        <div class="loc-stat"><span>Consumers</span><b>${consumers}</b></div>
-        <div class="loc-stat"><span>Specialist</span><b>${specialist||'<span style="color:var(--muted)">—</span>'}</b></div>
-      </div>
-      ${addrBtn}
-      ${travelChipHTML(l)}
-    </div>
+function locRowHTML(l, h, people, m){
+  const color=/^#[0-9a-f]{3,8}$/i.test(l.color||'')?l.color:'#5b6878';
+  const pos={tc:'TC',src:'SRC',dsp:'DSP'}[l.position_type];
+  const gender={male:'♂ male',female:'♀ female'}[l.gender_type];
+  const tags=[pos,gender].filter(Boolean).map(t=>`<span class="wr-tag">${t}</span>`).join('');
+  let now='<span class="wr-dim">—</span>';
+  if(h && m){
+    if(h.status==='on') now=`<button class="wr-link is-on" onclick="focusNowHouse('${l.id}')">${h.onNow.map(p=>nowName(p.user)).join(', ')}</button>`;
+    else if(h.status==='empty') now=`<button class="wr-link" onclick="focusNowHouse('${l.id}')"><span class="wr-b-flag">EMPTY</span></button>${h.soon[0]?`<em>${nowName(h.soon[0].user)} ${cmdWhen(h.soon[0].startAbs, m.nowAbs)}</em>`:''}`;
+    else now='<span class="wr-dim">no app staff</span>';
+  }
+  const names=people.map(u=>u.name||'?').sort();
+  const addr=l.address
+    ?`<button class="wr-link" data-addr="${escapeHtml(l.address)}" onclick="openMapAddress(this.dataset.addr)" title="${escapeHtml(l.address)}">${escapeHtml(l.address)}</button>`
+    :'<span class="is-warn">no address</span>';
+  const pin=l.lat==null||l.lng==null?'<span class="is-warn">no map pin</span>':'';
+  return `<div class="wr-h-row">
+    <span class="wr-h-name"><i style="background:${color}"></i><b>${escapeHtml(l.name)}</b>${tags}</span>
+    <span class="wr-h-cell wr-h-now"><em>Now</em>${now}</span>
+    <span class="wr-h-cell" title="${escapeHtml(names.join(', '))}"><em>Staff</em>${people.length?`${people.length} <small>${escapeHtml(cmdListShort(names,2))}</small>`:'<span class="wr-dim">none</span>'}</span>
+    <span class="wr-h-cell wr-h-num"><em>Rate</em>$${(parseFloat(l.rate)||0).toFixed(2)}</span>
+    <span class="wr-h-cell wr-h-num"><em>Consumers</em>${l.consumer_count||0}</span>
+    <span class="wr-h-cell"><em>Specialist</em>${l.specialist_name?escapeHtml(l.specialist_name):'<span class="wr-dim">—</span>'}</span>
+    <span class="wr-h-cell wr-h-map"><em>Map</em>${addr}${pin}${travelChipHTML(l)}</span>
+    <span class="wr-h-act"><button class="wr-btn wr-sm" onclick="openLocModal('${l.id}')">Edit</button></span>
   </div>`;
 }
 
@@ -2582,46 +2633,220 @@ function showToast(msg,isErr=false){
 }
 
 // ══════════════════════════════
-//  STAFFING VIEW
+//  COVERAGE: every house over a day (a timeline of who is there), a week
+//  (24-hour strips) or a month (a heat map), plus the problems in that range.
+//  Built on CommandView.coverage, so approved leave and call-offs are taken
+//  out, exactly as on the Command center. Click a house and day for detail.
 // ══════════════════════════════
-let staffingView = 'month';
+let staffingView = 'week';
 let staffingAnchor = new Date();
-let staffingGapsOpen = false;
 
 function staffingGoToday(){ staffingAnchor = new Date(); renderStaffing(); }
 
-function toggleStfCard(hd){
-  hd.classList.toggle('open');
-  const card = hd.closest('.stf-house-card');
-  if(card) card.classList.toggle('open-card', hd.classList.contains('open'));
-  const body = hd.nextElementSibling;
-  if(body) body.classList.toggle('open');
-  const chevron = hd.querySelector('.stf-chevron');
-  if(chevron) chevron.style.transform = hd.classList.contains('open') ? 'rotate(0deg)' : 'rotate(-90deg)';
-}
-
 function setStfView(v){
   staffingView = v;
-  document.querySelectorAll('.stf-vtog').forEach(el => el.classList.remove('active'));
-  document.getElementById('stf-v-' + v).classList.add('active');
+  document.querySelectorAll('.stf-vtog').forEach(el => el.classList.toggle('active', el.id === 'stf-v-' + v));
   renderStaffing();
 }
 
 function staffingNav(dir){
-  if(staffingView === 'month'){
-    staffingAnchor = new Date(staffingAnchor.getFullYear(), staffingAnchor.getMonth() + dir, 1);
-  } else if(staffingView === 'week'){
-    const a = new Date(staffingAnchor); a.setDate(a.getDate() + dir * 7); staffingAnchor = a;
-  } else {
-    const a = new Date(staffingAnchor); a.setDate(a.getDate() + dir); staffingAnchor = a;
-  }
+  const a = new Date(staffingAnchor);
+  if(staffingView === 'month') staffingAnchor = new Date(a.getFullYear(), a.getMonth() + dir, 1);
+  else { a.setDate(a.getDate() + (staffingView === 'week' ? 7 : 1) * dir); staffingAnchor = a; }
   renderStaffing();
 }
 
-function toggleStaffingGaps(){
-  staffingGapsOpen = !staffingGapsOpen;
-  renderStaffing();
+// The days the current view covers: { from, days, label }.
+function stfRange(){
+  const a = new Date(staffingAnchor); a.setHours(12,0,0,0);
+  if(staffingView === 'month'){
+    const first = new Date(a.getFullYear(), a.getMonth(), 1, 12);
+    return { from: toYMD(first), days: new Date(a.getFullYear(), a.getMonth()+1, 0).getDate(),
+      label: first.toLocaleDateString('en-US', { month:'long', year:'numeric' }) };
+  }
+  if(staffingView === 'week'){
+    const sun = new Date(a); sun.setDate(a.getDate() - a.getDay());
+    const sat = new Date(sun); sat.setDate(sun.getDate() + 6);
+    return { from: toYMD(sun), days: 7, label: `${fmtShort(sun)} – ${fmtShort(sat)}` };
+  }
+  return { from: toYMD(a), days: 1, label: a.toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', year:'numeric' }) };
 }
+
+function stfCoverage(){
+  const r = stfRange();
+  return { r, cov: CommandView.coverage({ now:new Date(), users:allUsers, locations:allLocs, regions:allRegions,
+    shiftsByUser:allShifts, basesByUser:allSchedules, suppressedByUser:allSuppressed,
+    leaveByUser:allCallOffs, payWeekOf, openShifts:allOpenShifts, from:r.from, days:r.days }) };
+}
+
+// Houses in region order ("No region" last), then by name.
+function stfGroups(houses){
+  const regionName = id => allRegions.find(r => r.id === id)?.name;
+  const groups = new Map();
+  for(const h of houses){
+    const key = regionName(h.location.region_id) ? h.location.region_id : '';
+    if(!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(h);
+  }
+  return [...groups.keys()]
+    .sort((a,b) => (a===''?1:0) - (b===''?1:0) || String(regionName(a)).localeCompare(String(regionName(b))))
+    .map(key => ({ name: regionName(key) || 'No region', houses: groups.get(key).sort(cmdByName) }));
+}
+
+const stfFirst = u => escapeHtml(String(u.name || (u.email||'').split('@')[0]).split(/\s+/)[0]);
+const stfPct = v => (v/14.4).toFixed(3) + '%';
+let stfLast = null;   // the last coverage drawn, for the detail popup
+
+function renderStaffing(){
+  const body = document.getElementById('staffing-body');
+  if(!body || typeof CommandView === 'undefined') return;
+  const { r, cov } = stfCoverage();
+  stfLast = cov;
+  document.getElementById('staffing-label').textContent = r.label;
+  document.querySelectorAll('.stf-vtog').forEach(el => el.classList.toggle('active', el.id === 'stf-v-' + staffingView));
+  const people = new Set(cov.houses.flatMap(h => h.days.flatMap(d => d.people.map(p => p.user.id))));
+  const tracked = cov.houses.length, others = allLocs.length - tracked;
+  document.getElementById('stf-card-sum').textContent =
+    `${tracked} ${tracked===1?'house':'houses'} · ${people.size} ${people.size===1?'person':'people'}${others>0?` · ${others} with no app staff not shown`:''}`;
+  const today = toYMD(new Date());
+  if(!cov.houses.length) body.innerHTML = '<div class="wr-empty">No house has app staff in this range.</div>';
+  else if(staffingView === 'day') body.innerHTML = stfDayHTML(cov, today);
+  else if(staffingView === 'week') body.innerHTML = stfWeekHTML(cov, today);
+  else body.innerHTML = stfMonthHTML(cov, today);
+  renderStaffingProblems(cov);
+}
+
+// ── Day: one timeline per house, a lane per person ──
+function stfDayHTML(cov, today){
+  const date = cov.dates[0];
+  const nowMin = date === today ? (new Date().getHours()*60 + new Date().getMinutes()) : null;
+  const ticks = [0,3,6,9,12,15,18,21].map(h => `<span style="left:${stfPct(h*60)}">${h%12||12}${h<12?'A':'P'}</span>`).join('');
+  const row = h => {
+    const d = h.days[0];
+    const bars = [
+      ...d.people.map(p => ({ kind:'on', from:p.from, to:p.to, label:`${stfFirst(p.user)} ${cmdHM(p.startAbs)}–${cmdHM(p.endAbs)}`, tip:`${p.user.name||''} · ${cmdHM(p.startAbs)} – ${cmdHM(p.endAbs)}${p.isBase?' (regular schedule)':''}` })),
+      ...d.lostBy.map(x => ({ kind:'lost', from:x.from, to:x.to, label:`${stfFirst(x.user)} off`, tip:`${x.user.name||''} is off (leave or call-off), nobody from the app covers ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}` })),
+      ...d.openBy.map(x => ({ kind:'open', from:x.from, to:x.to, label:'Open shift', tip:`Open shift not filled · ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}` })),
+    ].sort((a,b) => a.from - b.from);
+    const lanes = [];
+    for(const b of bars){
+      let i = lanes.findIndex(end => end <= b.from);
+      if(i < 0){ i = lanes.length; lanes.push(0); }
+      lanes[i] = b.to; b.lane = i;
+    }
+    const n = Math.max(1, lanes.length);
+    const name = escapeHtml(h.location.name);
+    return `<button class="wr-gantt-row" style="--lanes:${n}" onclick="stfDetail('${h.location.id}','${date}')" title="${name}">
+      <span class="wr-gantt-name">${name}${h.problems?` <b>${h.problems}</b>`:''}</span>
+      <span class="wr-gantt-track">${bars.map(b => `<i class="${b.kind}" style="left:${stfPct(b.from)};width:${stfPct(b.to-b.from)};top:calc(${b.lane} * var(--lane))" title="${escapeHtml(b.tip)}">${b.to-b.from>=150?b.label:''}</i>`).join('')}
+        ${nowMin!=null?`<em class="wr-now" style="left:${stfPct(nowMin)}"></em>`:''}</span>
+    </button>`;
+  };
+  return `<div class="wr-scroll"><div class="wr-gantt">
+    <div class="wr-gantt-head"><span></span><span class="wr-gantt-ruler">${ticks}</span></div>
+    ${stfGroups(cov.houses).map(g => `<div class="wr-stf-region">${escapeHtml(g.name)}</div>${g.houses.map(row).join('')}`).join('')}
+  </div></div>`;
+}
+
+// ── Week: a 24-hour strip per house and day, with who works it ──
+function stfWeekHTML(cov, today){
+  const head = `<span></span>${cov.dates.map(d => `<span class="wr-cov-day${d===today?' is-today':''}">${d===today?'TODAY':cmdDayShort(d)}</span>`).join('')}<span class="wr-cov-hn">GAPS</span>`;
+  const row = h => {
+    const name = escapeHtml(h.location.name);
+    return `<span class="wr-cov-name" title="${name}">${name}</span>`
+      + h.days.map(d => {
+          const who = [...new Map(d.people.map(p => [p.user.id, p.user])).values()];
+          const names = who.slice(0,2).map(stfFirst).join(', ') + (who.length>2?` +${who.length-2}`:'');
+          return `<button class="wr-wk-cell${d.date===today?' is-today':''}${d.problems?' has-problem':''}" onclick="stfDetail('${h.location.id}','${d.date}')" title="${escapeHtml(cmdCellTip(h.location.name, d))}">
+            <span class="wr-cov-cell">${d.segs.map(s => `<i class="${s.kind}" style="left:${stfPct(s.from)};width:${stfPct(s.to-s.from)}"></i>`).join('')}</span>
+            <span class="wr-wk-names">${names || '<em>—</em>'}</span></button>`;
+        }).join('')
+      + `<span class="wr-cov-n${h.problems?'':' is-zero'}">${h.problems||'·'}</span>`;
+  };
+  return `<div class="wr-scroll"><div class="wr-cov-grid wr-wk-grid">${head}
+    ${stfGroups(cov.houses).map(g => `<div class="wr-stf-region" style="grid-column:1/-1">${escapeHtml(g.name)}</div>${g.houses.map(row).join('')}`).join('')}
+  </div></div>`;
+}
+
+// ── Month: one square per house and day, brighter = more hours covered ──
+function stfMonthHTML(cov, today){
+  const n = cov.dates.length;
+  const dow = d => new Date(d+'T12:00:00').getDay();
+  const head = `<span></span>${cov.dates.map(d => `<span class="wr-mo-day${d===today?' is-today':''}${[0,6].includes(dow(d))?' is-wkend':''}">${'SMTWTFS'[dow(d)]}<b>${+d.slice(8)}</b></span>`).join('')}<span class="wr-cov-hn">GAPS</span>`;
+  const row = h => {
+    const name = escapeHtml(h.location.name);
+    return `<span class="wr-cov-name" title="${name}">${name}</span>`
+      + h.days.map(d => {
+          const f = Math.min(1, d.onMinutes/1440);
+          const lost = d.segs.some(s => s.kind==='lost'), open = d.segs.some(s => s.kind==='open'||s.kind==='gap');
+          return `<button class="wr-mo-cell${d.date===today?' is-today':''}${open?' is-open':lost?' is-lost':''}" style="--f:${f.toFixed(2)}" onclick="stfDetail('${h.location.id}','${d.date}')" title="${escapeHtml(cmdCellTip(h.location.name, d))}">${d.onMinutes?Math.round(d.onMinutes/60):''}</button>`;
+        }).join('')
+      + `<span class="wr-cov-n${h.problems?'':' is-zero'}">${h.problems||'·'}</span>`;
+  };
+  return `<div class="wr-scroll"><div class="wr-mo-grid" style="--n:${n}">${head}
+    ${stfGroups(cov.houses).map(g => `<div class="wr-stf-region" style="grid-column:1/-1">${escapeHtml(g.name)}</div>${g.houses.map(row).join('')}`).join('')}
+  </div></div>`;
+}
+
+// ── Problems in the range: lost time and unfilled open shifts, by time ──
+function renderStaffingProblems(cov){
+  const el = document.getElementById('staffing-gaps-panel');
+  const nowAbs = NowView.absOf(new Date());
+  const items = [
+    ...cov.lostItems.map(x => ({ kind:'lost', at:x.startAbs, x })),
+    ...cov.openItems.map(x => ({ kind:'open', at:x.startAbs, x })),
+  ].sort((a,b) => a.at - b.at);
+  document.getElementById('stf-p-sum').textContent = items.length ? `${items.length} in this range` : 'none';
+  document.getElementById('stf-p-sum').className = items.length ? 'is-red' : '';
+  if(!items.length){ el.innerHTML = '<div class="wr-empty">No lost time or unfilled open shifts in this range.</div>'; return; }
+  el.innerHTML = items.map(({kind, x}) => {
+    const when = `${escapeHtml(cmdDateLabel(cmdDateOfAbs(x.startAbs)))} · ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}`;
+    const past = x.endAbs <= nowAbs;
+    const due = past ? 'past' : x.startAbs <= nowAbs ? 'NOW' : `in ${cmdDur(x.startAbs - nowAbs)}`;
+    if(kind === 'lost') return cmdQ('Cover', past?'grey':'red', `${escapeHtml(x.location.name)} · ${when}`,
+      `${nowName(x.user)} is off and nobody from the app covers it`, due, past?'muted':x.startAbs<=nowAbs?'red':'amber',
+      past ? '' : `<button class="wr-btn wr-go" onclick="cmdPostOpenShift('${x.location.id}',${x.startAbs},${x.endAbs})">Post open shift</button>`);
+    return cmdQ('Open shift', past?'grey':'amber', `${escapeHtml(x.location.name)} · ${when}`,
+      'Posted, not filled yet', due, past?'muted':'amber', `<button class="wr-btn" onclick="switchTab('openshifts')">Open</button>`);
+  }).join('');
+}
+
+// "10 PM – 6 AM", with the weekday on an end that falls on another day:
+// "Mon 10 PM – 6 AM" seen from Tuesday.
+function stfSpan(s, e, date){
+  const ds=PayEngine.dayNumber(date)*1440, de=ds+1440;
+  const wd=abs=>new Date(Math.floor(abs/1440)*86400000).toLocaleDateString("en-US",{weekday:"short",timeZone:"UTC"});
+  return `${s<ds?wd(s)+" ":""}${cmdHM(s)} – ${e>de?wd(e)+" ":""}${cmdHM(e)}`;
+}
+
+// ── One house on one day: a timeline and everyone in it ──
+function stfDetail(locId, date){
+  const h = stfLast?.houses.find(x => x.location.id === locId);
+  const d = h?.days.find(x => x.date === date);
+  if(!h || !d) return;
+  const nowAbs = NowView.absOf(new Date());
+  document.getElementById('staffing-day-title').textContent =
+    `${h.location.name} · ${new Date(date+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}`;
+  const strip = `<div class="wr-cov-cell wr-detail-strip">${d.segs.map(s => `<i class="${s.kind}" style="left:${stfPct(s.from)};width:${stfPct(s.to-s.from)}"></i>`).join('')}</div>
+    <div class="wr-detail-ruler"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>12 AM</span></div>`;
+  const rows = [
+    ...d.people.map(p => ({ at:p.startAbs, html:`<div class="wr-detail-row"><i class="on"></i><b>${nowName(p.user)}</b>${nowPos(p.user)}
+        <span>${stfSpan(p.startAbs, p.endAbs, date)}${p.isBase?' · regular schedule':''}</span></div>` })),
+    ...d.lostBy.map(x => ({ at:x.startAbs, html:`<div class="wr-detail-row"><i class="lost"></i><b>${nowName(x.user)}</b>
+        <span>off ${stfSpan(x.startAbs, x.endAbs, date)} · nobody covers it</span>
+        ${x.endAbs>nowAbs?`<button class="wr-btn wr-go wr-sm" onclick="document.getElementById('staffing-day-modal').classList.remove('open');cmdPostOpenShift('${locId}',${x.startAbs},${x.endAbs})">Post open shift</button>`:''}</div>` })),
+    ...d.openBy.map(x => ({ at:x.startAbs, html:`<div class="wr-detail-row"><i class="open"></i><b>Open shift</b>
+        <span>${stfSpan(x.startAbs, x.endAbs, date)} · not filled</span></div>` })),
+  ].sort((a,b) => a.at - b.at).map(r => r.html).join('');
+  document.getElementById('staffing-day-content').innerHTML = strip
+    + (rows || '<div class="wr-empty">Nobody from the app is scheduled this day.</div>');
+  document.getElementById('staffing-day-modal').classList.add('open');
+}
+
+document.getElementById('staffing-day-modal').addEventListener('click', e => {
+  if(e.target === document.getElementById('staffing-day-modal'))
+    document.getElementById('staffing-day-modal').classList.remove('open');
+});
 
 // Returns array of 7 Date objects for the week containing dateStr (Sun–Sat)
 function weekDatesForDateStr(dateStr){
@@ -2633,325 +2858,6 @@ function weekDatesForDateStr(dateStr){
   }
   return dates;
 }
-
-// Returns { locationId: [{ user, start, end, isBase }, ...] } for a date string
-// One entry per person per house per day, so headcounts, coverage gaps and
-// peak-staff figures count PEOPLE. Each entry carries every shift that person
-// works at that house that day in `spans`, and the views list each one.
-// It used to keep only the first shift per house: a second shift there the
-// same day, or a base shift next to a logged one, silently disappeared.
-function getDetailedStaffingForDate(dateStr){
-  const byLoc = {};
-  const wkDates = weekDatesForDateStr(dateStr);
-  for(const u of allUsers){
-    const shifts = allShifts[u.id] || [];
-    const sched  = allSchedules[u.id] || [];
-    const mine = {};   // locationId -> this person's entry there today
-    const add = (locationId, start, end, isBase) => {
-      let e = mine[locationId];
-      if(!e){
-        e = mine[locationId] = { user:u, start, end, isBase, spans:[] };
-        (byLoc[locationId] = byLoc[locationId] || []).push(e);
-      }
-      // The same hours entered twice (e.g. a base shift also logged) show once.
-      if(e.spans.some(sp => sp.start === start && sp.end === end)) return;
-      e.spans.push({ start, end, isBase });
-    };
-    for(const s of shifts) if(s.date === dateStr) add(s.locationId, s.start, s.end, false);
-    if(!allSuppressed[u.id]?.has(dateStr)){
-      for(const b of sched) if(baseToDate(b, wkDates) === dateStr) add(b.locationId, b.start, b.end, true);
-    }
-  }
-  for(const list of Object.values(byLoc)){
-    for(const e of list){
-      e.spans.sort((a,b) => a.start.localeCompare(b.start));
-      // Earliest shift, kept for sorting and anything still reading these.
-      e.start = e.spans[0].start; e.end = e.spans[0].end; e.isBase = e.spans[0].isBase;
-    }
-  }
-  return byLoc;
-}
-
-// One row per shift (a person working two shifts at a house gets two rows),
-// in time order. Headcounts still come from the entries themselves.
-function staffingRows(entries){
-  return entries
-    .flatMap(e => e.spans.map(sp => ({ user:e.user, start:sp.start, end:sp.end, isBase:sp.isBase })))
-    .sort((a,b) => a.start.localeCompare(b.start));
-}
-
-function renderStaffing(){
-  const today = new Date(); today.setHours(0,0,0,0);
-  const label = document.getElementById('staffing-label');
-  document.getElementById('stf-gaps-btn')?.classList.toggle('active', staffingGapsOpen);
-  if(staffingView === 'month'){
-    const ref = new Date(staffingAnchor.getFullYear(), staffingAnchor.getMonth(), 1);
-    label.textContent = ref.toLocaleDateString('en-US', { month:'long', year:'numeric' });
-    renderStaffingMonth(ref, today);
-  } else if(staffingView === 'week'){
-    const wkDates = weekDatesForDateStr(toYMD(staffingAnchor));
-    label.textContent = `${fmtShort(wkDates[0])} – ${fmtShort(wkDates[6])}`;
-    renderStaffingWeek(wkDates, today);
-  } else {
-    const d = new Date(staffingAnchor); d.setHours(0,0,0,0);
-    label.textContent = d.toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', year:'numeric' });
-    renderStaffingDay(toYMD(d), today);
-  }
-  renderStaffingGaps();
-}
-
-function getStaffingRangeDates(){
-  if(staffingView === 'month'){
-    const ref = new Date(staffingAnchor.getFullYear(), staffingAnchor.getMonth(), 1);
-    const days = new Date(ref.getFullYear(), ref.getMonth()+1, 0).getDate();
-    return Array.from({length:days},(_,i)=>toYMD(new Date(ref.getFullYear(), ref.getMonth(), i+1)));
-  }
-  if(staffingView === 'week') return weekDatesForDateStr(toYMD(staffingAnchor)).map(toYMD);
-  return [toYMD(staffingAnchor)];
-}
-
-function renderStaffingGaps(){
-  const panel=document.getElementById('staffing-gaps-panel');
-  if(!panel) return;
-  if(!staffingGapsOpen){ panel.style.display='none'; panel.innerHTML=''; return; }
-  const dates=getStaffingRangeDates();
-  const gaps=[];
-  const thin=[];
-  for(const dateStr of dates){
-    const staffing=getDetailedStaffingForDate(dateStr);
-    for(const loc of allLocs){
-      const entries=staffing[loc.id]||[];
-      const row={ dateStr, loc, entries };
-      if(entries.length===0) gaps.push(row);
-      else if(entries.length===1) thin.push(row);
-    }
-  }
-  const fmtDate=s=>new Date(s+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
-  const card=(r,kind)=>`<button class="stf-gap-item ${kind}" onclick="stfMonthDayClick('${r.dateStr}','${r.loc.id}')">
-    <span class="stf-gap-dot" style="background:${r.loc.color||'#888'}"></span>
-    <span><b>${r.loc.name}</b><em>${fmtDate(r.dateStr)}</em></span>
-    <strong>${kind==='empty'?'No staff':'1 staff'}</strong>
-  </button>`;
-  panel.style.display='';
-  panel.innerHTML=`<div class="stf-gap-panel">
-    <div class="stf-gap-summary">
-      <div><strong>${gaps.length}</strong><span>uncovered</span></div>
-      <div><strong>${thin.length}</strong><span>single-staffed</span></div>
-      <div><strong>${dates.length}</strong><span>days scanned</span></div>
-    </div>
-    <div class="stf-gap-list">
-      ${gaps.slice(0,12).map(r=>card(r,'empty')).join('')}
-      ${thin.slice(0,8).map(r=>card(r,'thin')).join('')}
-      ${!gaps.length&&!thin.length?'<div class="empty" style="padding:16px">No coverage gaps in this view</div>':''}
-    </div>
-  </div>`;
-}
-
-function stfGroupedLocs(){
-  const byRegion = {};
-  const unassigned = [];
-  for(const loc of allLocs){
-    if(loc.region_id){ (byRegion[loc.region_id] = byRegion[loc.region_id] || []).push(loc); }
-    else { unassigned.push(loc); }
-  }
-  const groups = allRegions
-    .filter(r => byRegion[r.id])
-    .map(r => ({ region: r, locs: byRegion[r.id] }));
-  return { groups, unassigned };
-}
-
-function stfRenderLocCards(cardFn){
-  const { groups, unassigned } = stfGroupedLocs();
-  if(!groups.length){
-    return allLocs.map(cardFn).join('') || '<div class="empty">No locations configured</div>';
-  }
-  let html = groups.map(({region, locs}) =>
-    `<div class="stf-region-hd"><span>${region.name}</span><span class="stf-region-count">${locs.length}</span></div>` +
-    locs.map(cardFn).join('')
-  ).join('');
-  if(unassigned.length){
-    html += `<div class="stf-region-hd stf-region-hd-unassigned"><span>Unassigned</span><span class="stf-region-count">${unassigned.length}</span></div>` +
-      unassigned.map(cardFn).join('');
-  }
-  return html || '<div class="empty">No locations configured</div>';
-}
-
-function renderStaffingMonth(ref, today){
-  const todayYMD = toYMD(today);
-  const firstDay = ref.getDay();
-  const daysInMonth = new Date(ref.getFullYear(), ref.getMonth()+1, 0).getDate();
-  const cells = [];
-  for(let i=0;i<firstDay;i++){
-    const d=new Date(ref.getFullYear(),ref.getMonth(),-firstDay+i+1); cells.push({date:d,other:true});
-  }
-  for(let i=1;i<=daysInMonth;i++) cells.push({date:new Date(ref.getFullYear(),ref.getMonth(),i),other:false});
-  while(cells.length%7!==0){
-    const last=cells[cells.length-1].date; const d=new Date(last); d.setDate(d.getDate()+1); cells.push({date:d,other:true});
-  }
-  const staffingByDate = {};
-  cells.filter(c=>!c.other).forEach(c=>{ staffingByDate[toYMD(c.date)]=getDetailedStaffingForDate(toYMD(c.date)); });
-
-  const chevronSvg = `<svg class="stf-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(-90deg)"><polyline points="6 9 12 15 18 9"/></svg>`;
-  document.getElementById('staffing-body').innerHTML = `<div class="stf-location-grid">${stfRenderLocCards(loc => {
-    const c = loc.color || '#888';
-    let coveredDays = 0;
-    let peakStaff = 0;
-    cells.filter(cell => !cell.other).forEach(({date}) => {
-      const staff = staffingByDate[toYMD(date)]?.[loc.id] || [];
-      if(staff.length) coveredDays++;
-      if(staff.length > peakStaff) peakStaff = staff.length;
-    });
-    const cellsHtml = cells.map(({date,other})=>{
-      const ymd = toYMD(date);
-      const staff = other ? [] : (staffingByDate[ymd]?.[loc.id] || []);
-      const isToday = ymd === todayYMD;
-      const cls = 'stf-mcell' + (other?' stf-mcell-other':'') + (isToday?' stf-mcell-today':'');
-      const clickAttr = other ? '' : `onclick="stfMonthDayClick('${ymd}','${loc.id}')"`;
-      return `<div class="${cls}" ${clickAttr}>
-        <div class="stf-mcell-dn">${date.getDate()}</div>
-        ${!other && staff.length ? `<div class="stf-mcell-count" style="color:${c}">${staff.length}</div>` : ''}
-      </div>`;
-    }).join('');
-    return `<div class="stf-house-card stf-location-card">
-      <div class="stf-house-hd" onclick="toggleStfCard(this)">
-        <div style="width:12px;height:12px;border-radius:3px;background:${c};flex-shrink:0"></div>
-        <div class="stf-house-title">
-          <div class="stf-house-name">${escapeHtml(loc.name)}</div>
-          <div class="stf-house-meta">${coveredDays}/${daysInMonth} days covered · peak ${peakStaff}</div>
-        </div>
-        <div class="stf-house-count" style="color:${c};background:${c}18">${coveredDays} days</div>
-        ${chevronSvg}
-      </div>
-      <div class="stf-card-body">
-        <div class="stf-card-inner">
-          <div class="stf-month-dow"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
-          <div class="stf-month-grid">${cellsHtml}</div>
-        </div>
-      </div>
-    </div>`;
-  })}</div>`;
-}
-
-function renderStaffingWeek(wkDates, today){
-  const todayYMD = toYMD(today);
-  const ymds = wkDates.map(toYMD);
-  const staffingByDay = {};
-  ymds.forEach(ymd => { staffingByDay[ymd] = getDetailedStaffingForDate(ymd); });
-  const DAY_ABBR = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const chevronSvg = `<svg class="stf-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(-90deg)"><polyline points="6 9 12 15 18 9"/></svg>`;
-
-  document.getElementById('staffing-body').innerHTML = `<div class="stf-location-grid stf-week-grid">${stfRenderLocCards(loc => {
-    const c = loc.color || '#888';
-    const userMap = new Map();
-    let staffedDays = 0;
-    ymds.forEach(ymd => {
-      const entries = staffingByDay[ymd]?.[loc.id] || [];
-      if(entries.length) staffedDays++;
-      entries.forEach(e => userMap.set(e.user.id, e.user));
-    });
-    const countBadge = userMap.size
-      ? `<div class="stf-house-count" style="color:${c};background:${c}20">${userMap.size} staff</div>`
-      : `<div class="stf-house-count" style="color:var(--muted);background:var(--bg3);border:1px dashed var(--border2)">No staff</div>`;
-    const dayHeaders = wkDates.map((d,i)=>{
-      const isToday = ymds[i] === todayYMD;
-      return `<th style="${isToday?'color:var(--accent)':''}">${DAY_ABBR[i]}<br><span style="font-size:9px;opacity:.7">${d.getDate()}</span></th>`;
-    }).join('');
-    const bodyContent = userMap.size
-      ? `<div style="overflow-x:auto"><table class="stf-week-table">
-          <thead><tr><th>Staff</th>${dayHeaders}</tr></thead>
-          <tbody>${[...userMap.values()].map(u => {
-            const cells = ymds.map(ymd => {
-              const entry = (staffingByDay[ymd]?.[loc.id]||[]).find(e=>e.user.id===u.id);
-              if(!entry) return '<td>—</td>';
-              // Every shift this person works here that day, one pill each.
-              return `<td>${entry.spans.map(sp=>`<span class="stf-shift-pill${sp.isBase?' base':''}">${sp.start}–${sp.end}</span>`).join('<br>')}</td>`;
-            }).join('');
-            const name = u.name || u.email.split('@')[0];
-            return `<tr><td>${name}${u.position?` <span style="font-size:9px;color:var(--dim)">${escapeHtml(u.position)}</span>`:''}</td>${cells}</tr>`;
-          }).join('')}</tbody>
-        </table></div>`
-      : '<div style="padding:14px 16px;font-size:12px;color:var(--dim);font-family:var(--mono)">No staff scheduled this week</div>';
-    return `<div class="stf-house-card stf-location-card">
-      <div class="stf-house-hd" onclick="toggleStfCard(this)">
-        <div style="width:12px;height:12px;border-radius:3px;background:${c};flex-shrink:0"></div>
-        <div class="stf-house-title">
-          <div class="stf-house-name">${escapeHtml(loc.name)}</div>
-          <div class="stf-house-meta">${staffedDays}/7 days covered · ${userMap.size || 0} unique staff</div>
-        </div>
-        ${countBadge}
-        ${chevronSvg}
-      </div>
-      <div class="stf-card-body"><div class="stf-card-inner">${bodyContent}</div></div>
-    </div>`;
-  })}</div>`;
-}
-
-function renderStaffingDay(dateStr, today){
-  const staffing = getDetailedStaffingForDate(dateStr);
-  const d = new Date(dateStr + 'T12:00:00');
-  const dayLabel = d.toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric' });
-  const chevronSvg = `<svg class="stf-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(-90deg)"><polyline points="6 9 12 15 18 9"/></svg>`;
-  document.getElementById('staffing-body').innerHTML = `<div class="stf-location-grid stf-day-grid">${stfRenderLocCards(loc => {
-    const c = loc.color || '#888';
-    const entries = staffing[loc.id] || [];   // one per person: the headcount
-    const countBadge = entries.length
-      ? `<div class="stf-house-count" style="color:${c};background:${c}20">${entries.length} staff</div>`
-      : `<div class="stf-house-count" style="color:var(--muted);background:var(--bg3);border:1px dashed var(--border2)">No staff</div>`;
-    const listHtml = entries.length
-      ? staffingRows(entries).map(e => {
-          const name = e.user.name || e.user.email.split('@')[0];
-          return `<div class="stf-day-row">
-            <div class="stf-day-name">${name}</div>
-            <div class="stf-day-time">${e.start} – ${e.end}</div>
-            ${e.user.position?`<span class="badge ${POSITIONS.includes(e.user.position)?e.user.position.toLowerCase():'pos'}">${e.user.position}</span>`:''}
-            ${e.isBase?`<span style="font-size:9px;color:var(--dim);font-family:var(--mono);margin-left:4px">base</span>`:''}
-          </div>`;
-        }).join('')
-      : '<div style="padding:14px 16px;font-size:12px;color:var(--dim);font-family:var(--mono)">No staff scheduled</div>';
-    return `<div class="stf-house-card stf-location-card">
-      <div class="stf-house-hd" onclick="toggleStfCard(this)">
-        <div style="width:12px;height:12px;border-radius:3px;background:${c};flex-shrink:0"></div>
-        <div class="stf-house-title">
-          <div class="stf-house-name">${escapeHtml(loc.name)}</div>
-          <div class="stf-house-meta">${dayLabel} · ${entries.length ? `${entries.length} scheduled` : 'no coverage'}</div>
-        </div>
-        ${countBadge}
-        ${chevronSvg}
-      </div>
-      <div class="stf-card-body"><div class="stf-card-inner">${listHtml}</div></div>
-    </div>`;
-  })}</div>`;
-}
-
-function stfMonthDayClick(dateStr, locId){
-  const staffing = getDetailedStaffingForDate(dateStr);
-  const entries  = staffing[locId] || [];
-  const loc      = allLocs.find(l => l.id === locId);
-  const d        = new Date(dateStr + 'T12:00:00');
-  document.getElementById('staffing-day-title').textContent =
-    `${loc?.name} · ${d.toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'})}`;
-  const content = document.getElementById('staffing-day-content');
-  if(!entries.length){
-    content.innerHTML = '<div class="empty" style="padding:20px 0">No staff scheduled</div>';
-  } else {
-    content.innerHTML = staffingRows(entries)
-      .map(e => {
-        const name = e.user.name || e.user.email.split('@')[0];
-        return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">
-          <div style="font-size:13px;font-weight:500;flex:1">${name}</div>
-          <div style="font-size:11px;font-family:var(--mono);color:var(--muted)">${e.start} – ${e.end}</div>
-          ${e.user.position?`<span class="badge ${POSITIONS.includes(e.user.position)?e.user.position.toLowerCase():'pos'}">${e.user.position}</span>`:''}
-          ${e.isBase?`<span style="font-size:9px;color:var(--dim);font-family:var(--mono)">base</span>`:''}
-        </div>`;
-      }).join('');
-  }
-  document.getElementById('staffing-day-modal').classList.add('open');
-}
-
-document.getElementById('staffing-day-modal').addEventListener('click', e => {
-  if(e.target === document.getElementById('staffing-day-modal'))
-    document.getElementById('staffing-day-modal').classList.remove('open');
-});
 
 // ══════════════════════════════
 //  BROADCAST NOTIFICATIONS
@@ -3204,109 +3110,81 @@ async function loadOpenShifts(){
   renderCommand();   // the counts beside the menu items
 }
 
+// ── Open shifts desk: four numbers, then open shifts (soonest first), then
+// the last 60 days of taken and expired ones. ──
+function osRowHTML(s){
+  const loc=allLocs.find(l=>l.id===s.location_id);
+  const color=/^#[0-9a-f]{3,8}$/i.test(loc?.color||s.location_color||'')?(loc?.color||s.location_color):'#5b6878';
+  const name=escapeHtml(s.location_name||loc?.name||'House');
+  const st=cmdT2M(s.start_time), en=cmdT2M(s.end_time);
+  const hrs=((en-st+1440)%1440||1440)/60;
+  const minsLeft=Math.round((new Date(s.deadline).getTime()-Date.now())/60000);
+  const claims=s.claims||[];
+  const said={ claimed:'want it', rejected:'said no' };
+  const counts={}; for(const c of claims) counts[c.response]=(counts[c.response]||0)+1;
+  const target={ everyone:'Everyone', house:'House staff, by seniority', specific:'Chosen staff' }[s.target_type]||s.target_type||'';
+  let state, tone;
+  if(s.status==='open'){ state=Number.isFinite(minsLeft)&&minsLeft>0?`closes in ${cmdDur(minsLeft)}`:'deadline passed'; tone=minsLeft<=120?'red':'amber'; }
+  else if(s.status==='claimed'){ state=`Taken by ${escapeHtml(s.claimed_by_name||'someone')}`; tone='accent'; }
+  else { state='Expired, not filled'; tone='muted'; }
+  const resp=claims.length
+    ? `<details class="wr-os-resp"><summary>${Object.entries(counts).map(([k,v])=>`${v} ${said[k]||escapeHtml(k)}`).join(' · ')}</summary>${
+        claims.map((c,i)=>`<div class="${c.response==='claimed'?'is-yes':''}">${i===0&&s.target_type==='house'?'★ ':''}${escapeHtml(c.name||c.email||'?')} · ${said[c.response]||escapeHtml(c.response)}${c.hire_date?` · hired ${escapeHtml(String(c.hire_date).slice(0,10))}`:''}</div>`).join('')}</details>`
+    : '<em>no responses yet</em>';
+  const btn=s.status==='open'?`<button class="wr-btn" onclick="cancelOpenShift('${s.id}','open')">Cancel</button>`
+    :s.status==='claimed'?`<button class="wr-btn" onclick="cancelOpenShift('${s.id}','claimed')">Undo</button>`:'';
+  return `<div class="wr-os-row is-${escapeHtml(s.status)}">
+    <span class="wr-os-house"><i style="background:${color}"></i><b>${name}</b><em>${escapeHtml(cmdDateLabel(s.date))}</em></span>
+    <span class="wr-os-time"><b>${cmdHM(st)} – ${cmdHM(en)}</b><em>${+hrs.toFixed(2)} h</em></span>
+    <span class="wr-os-state t-${tone}">${state}</span>
+    <span class="wr-os-who"><em>${escapeHtml(target)}</em>${resp}</span>
+    <span class="wr-os-act">${btn}</span>
+    ${s.notes?`<span class="wr-os-note">“${escapeHtml(s.notes)}”</span>`:''}
+  </div>`;
+}
+
 function renderOpenShiftsList(shifts){
   _osLast = shifts;
   const el = document.getElementById('os-list');
-  if(!shifts.length){ el.innerHTML='<div class="empty">No open shifts yet</div>'; return; }
+  const today = toYMD(new Date());
+  const daysAgo = n => toYMD(new Date(Date.now() - n*86400000));
+  const day = s => String(s.date||'').slice(0,10);
+  const byStart = (a,b) => day(a).localeCompare(day(b)) || String(a.start_time).localeCompare(String(b.start_time));
+  const isRecent = s => day(s) >= daysAgo(60);
+  const open = shifts.filter(s=>s.status==='open').sort(byStart);
+  const claimedAll = shifts.filter(s=>s.status==='claimed');
+  const expiredAll = shifts.filter(s=>s.status==='expired');
+  const claimed = (osShowOlder?claimedAll:claimedAll.filter(isRecent)).sort((a,b)=>byStart(b,a));
+  const expired = (osShowOlder?expiredAll:expiredAll.filter(isRecent)).sort((a,b)=>byStart(b,a));
+  const olderOs = (claimedAll.length-claimed.length)+(expiredAll.length-expired.length);
 
-  const targetLabel = { everyone:'Everyone', house:'House', specific:'Specific' };
+  const closing = open.filter(s=>{ const m=(new Date(s.deadline).getTime()-Date.now())/60000; return m>0 && m<=120; }).length;
+  const taken7 = claimedAll.filter(s=>day(s)>=daysAgo(7) && day(s)<=today).length;
+  const lost30 = expiredAll.filter(s=>day(s)>=daysAgo(30)).length;
+  const kpi=(cls,label,val,sub)=>`<div class="wr-kpi ${cls}"><span class="k-label">${label}</span><span class="k-val">${val}</span><span class="k-sub">${sub}</span></div>`;
+  const k=document.getElementById('os-kpis');
+  if(k) k.innerHTML = kpi(open.length?'is-amber':'','Open',open.length,'waiting for someone')
+    + kpi(closing?'is-red':'','Closing ≤ 2 h',closing,'deadline coming up')
+    + kpi('is-accent','Taken, last 7 days',taken7,'filled by staff')
+    + kpi(lost30?'is-red':'','Expired, last 30 days',lost30,'nobody took them');
+  const sum=document.getElementById('os-sum');
+  if(sum) sum.textContent = `${open.length} open · ${claimed.length} taken · ${expired.length} expired`;
 
-  function shiftCard(s){
-    const dl=new Date(s.deadline);
-    const dlStr=dl.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-    const isPast=dl<new Date();
-    const claimsHtml=s.claims.length
-      ?s.claims.map((c,i)=>`<div style="font-size:11px;font-family:var(--mono);padding:2px 0;color:${c.response==='claimed'?'var(--green)':'var(--dim)'}">
-          ${i===0&&s.target_type==='house'?'★ ':''}${escapeHtml(c.name||c.email)} · ${c.response} · hired ${c.hire_date?c.hire_date.slice(0,10):'?'}
-        </div>`).join('')
-      :'<div style="font-size:11px;font-family:var(--mono);color:var(--dim)">No responses yet</div>';
-    return `<div class="card" style="margin-bottom:10px;padding:12px 14px">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-        <div>
-          <div style="font-family:var(--mono);font-size:13px;font-weight:600">${(s.date||'').slice(0,10)} &nbsp;${s.start_time.slice(0,5)}–${s.end_time.slice(0,5)}</div>
-          <div style="font-size:11px;font-family:var(--mono);color:${isPast?'var(--dim)':'var(--muted)'};margin-top:3px">
-            Deadline: ${dlStr}${isPast?' (passed)':''}
-            ${s.claimed_by_name?` · <strong>${escapeHtml(s.claimed_by_name)}</strong>`:''}</div>
-          <div style="display:flex;gap:6px;margin-top:5px;flex-wrap:wrap">
-            <span style="font-size:10px;padding:2px 7px;border-radius:99px;font-family:var(--mono);background:var(--bg3);color:var(--muted)">${targetLabel[s.target_type]||s.target_type}</span>
-          </div>
-          ${s.notes?`<div style="font-size:11px;color:var(--muted);margin-top:4px">${escapeHtml(s.notes)}</div>`:''}
-        </div>
-        ${s.status==='open'?`<button class="btn btn-danger btn-sm" onclick="cancelOpenShift('${s.id}','open')">Cancel</button>`:''}
-        ${s.status==='claimed'?`<button class="btn btn-danger btn-sm" onclick="cancelOpenShift('${s.id}','claimed')">Undo</button>`:''}
-      </div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">${claimsHtml}</div>
-    </div>`;
-  }
-
-  function groupByLocation(list){
-    const order=allLocs.map(l=>l.id);
-    const groups={};
-    for(const s of list){
-      const key=s.location_name||'Unassigned';
-      if(!groups[key]) groups[key]={color:s.location_color||'#888',locId:s.location_id,shifts:[]};
-      groups[key].shifts.push(s);
-    }
-    // Sort by allLocs order
-    return Object.entries(groups).sort(([,a],[,b])=>order.indexOf(a.locId)-order.indexOf(b.locId));
-  }
-
-  function renderGroups(list){
-    return groupByLocation(list).map(([locName,g])=>`
-      <div style="margin-bottom:16px">
-        <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
-          <div style="width:9px;height:9px;border-radius:2px;background:${g.color}"></div>
-          <span style="font-weight:700;font-size:13px">${locName}</span>
-          <span style="font-size:11px;font-family:var(--mono);color:var(--muted)">${g.shifts.length} shift${g.shifts.length>1?'s':''}</span>
-        </div>
-        ${g.shifts.map(shiftCard).join('')}
-      </div>`).join('');
-  }
-
-  // Claimed and expired ones from the last 60 days unless asked for more, so
-  // the list stays short as history builds up. Open ones always show.
-  const cutoffDay = toYMD(new Date(Date.now() - 60*86400000));
-  const isRecent = s => String(s.date||'').slice(0,10) >= cutoffDay;
-  const open=shifts.filter(s=>s.status==='open');
-  const claimedAll=shifts.filter(s=>s.status==='claimed');
-  const expiredAll=shifts.filter(s=>s.status==='expired');
-  const claimed=osShowOlder?claimedAll:claimedAll.filter(isRecent);
-  const expired=osShowOlder?expiredAll:expiredAll.filter(isRecent);
-  const olderOs=(claimedAll.length-claimed.length)+(expiredAll.length-expired.length);
-
-  let html='';
-
-  // Open
-  html+=open.length?renderGroups(open):'<div class="empty" style="margin-bottom:20px">No open shifts pending</div>';
-
-  // Claimed (collapsible, open by default)
-  if(claimed.length) html+=`
-    <div style="margin-top:20px">
-      <div onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none';this.querySelector('.os-chev').style.transform=this.nextElementSibling.style.display==='none'?'rotate(-90deg)':''"
-        style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg3);border-radius:var(--radius-sm);margin-bottom:8px;user-select:none">
-        <span class="os-chev" style="font-size:10px;transition:transform .2s">▼</span>
-        <span style="font-weight:700;font-size:13px;color:var(--green)">Claimed</span>
-        <span style="font-size:11px;font-family:var(--mono);color:var(--muted)">${claimed.length} shift${claimed.length>1?'s':''}</span>
-      </div>
-      <div>${renderGroups(claimed)}</div>
-    </div>`;
-
-  // Expired (collapsible, collapsed by default)
-  if(expired.length) html+=`
-    <div style="margin-top:16px">
-      <div onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none';this.querySelector('.os-chev').style.transform=this.nextElementSibling.style.display==='none'?'rotate(-90deg)':''"
-        style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg3);border-radius:var(--radius-sm);margin-bottom:8px;user-select:none">
-        <span class="os-chev" style="font-size:10px;transition:transform .2s;transform:rotate(-90deg)">▼</span>
-        <span style="font-weight:700;font-size:13px;color:var(--dim)">Expired</span>
-        <span style="font-size:11px;font-family:var(--mono);color:var(--muted)">${expired.length} shift${expired.length>1?'s':''}</span>
-      </div>
-      <div style="display:none">${renderGroups(expired)}</div>
-    </div>`;
-
-  if(!osShowOlder && olderOs) html+=`<button class="btn btn-ghost btn-sm show-older" onclick="osShowOlder=true;renderOpenShiftsList(_osLast)">Show ${olderOs} older</button>`;
-  el.innerHTML=html;
+  const cols = '<div class="wr-os-cols"><span>HOUSE · DAY</span><span>HOURS</span><span>STATUS</span><span>OFFERED TO · ANSWERS</span><span></span></div>';
+  const sec = (title, list, cls, isOpen) => list.length
+    ? `<details class="wr-os-sec ${cls}"${isOpen?' open':''}><summary>${title}<b>${list.length}</b></summary>${list.map(osRowHTML).join('')}</details>` : '';
+  el.innerHTML = cols
+    + (open.length ? sec('Open', open, 'is-open', true) : '<div class="wr-empty">No open shifts waiting. Post one with the form.</div>')
+    + sec('Taken', claimed, 'is-claimed', true)
+    + sec('Expired, not filled', expired, 'is-expired', false)
+    + (!osShowOlder && olderOs ? `<button class="wr-btn wr-sm wr-q-all" onclick="osShowOlder=true;renderOpenShiftsList(_osLast)">Show ${olderOs} older</button>` : '');
 }
 let osShowOlder=false, _osLast=[];
+function osGoForm(){
+  const el=document.getElementById('os-form-card');
+  if(el){ el.scrollIntoView({behavior:'smooth',block:'start'}); document.getElementById('os-location')?.focus({preventScroll:true}); }
+}
+
 
 async function cancelOpenShift(id, status='open'){
   const msg = status==='claimed'
@@ -3331,7 +3209,7 @@ async function loadAdminSwaps(){
   const swaps = res.swaps;
   cmdSwaps = swaps;
   renderCommand();   // the counts beside the menu items
-  if(!swaps.length){ el.innerHTML='<div class="empty">No swap requests yet</div>'; return; }
+  if(!swaps.length){ el.innerHTML='<div class="wr-empty">No swap requests yet.</div>'; const sm=document.getElementById('sw-sum'); if(sm) sm.textContent='none'; return; }
   // Pending ones always, the rest from the last 60 days unless asked for more,
   // so the list stays short as history builds up.
   const cutoff = Date.now() - 60*86400000;
@@ -3339,39 +3217,31 @@ async function loadAdminSwaps(){
   const olderCount = swaps.length - recent.length;
   const list = swapsShowOlder ? swaps : recent;
 
-  const STATUS_BADGE = {
-    pending:   `<span class="badge" style="background:rgba(245,166,35,.12);color:var(--orange);border:1px solid rgba(245,166,35,.3)">Pending</span>`,
-    accepted:  `<span class="badge" style="background:rgba(46,204,138,.12);color:var(--green);border:1px solid rgba(46,204,138,.3)">Accepted</span>`,
-    rejected:  `<span class="badge" style="background:rgba(255,95,109,.12);color:var(--red);border:1px solid rgba(255,95,109,.3)">Rejected</span>`,
-    cancelled: `<span class="badge" style="background:var(--bg4);color:var(--muted);border:1px solid var(--border)">Cancelled</span>`,
+  const label = {
+    pending:  s => [`Waiting on ${escapeHtml(s.target_name)}`, 'amber'],
+    accepted: () => ['Swapped', 'accent'],
+    rejected: () => ['Rejected', 'red'],
+    cancelled:() => ['Cancelled', 'muted'],
   };
+  const side = (who, loc, date, st, en) => `<span class="wr-sw-side"><b>${escapeHtml(who)}</b> gives
+    <strong>${escapeHtml(loc)}</strong> · ${escapeHtml(cmdDateLabel(date))}${st&&en?` · ${cmdHM(cmdT2M(st))} – ${cmdHM(cmdT2M(en))}`:''}</span>`;
+  const pending = swaps.filter(s => s.status==='pending').length;
+  const sum = document.getElementById('sw-sum');
+  if(sum) sum.textContent = `${pending} waiting · ${swaps.length} in all`;
 
   el.innerHTML = list.map(s => {
-    const iDate = s.initiator_date;
-    const tDate = s.target_date;
     const canReject = s.status === 'pending' || s.status === 'accepted';
-    const created = new Date(s.created_at).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
-    return `<div class="card" style="margin-bottom:10px;padding:16px 20px">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-        <div>
-          <span style="font-weight:600">${escapeHtml(s.initiator_name)}</span>
-          <span style="color:var(--muted);font-size:12px;font-family:var(--mono);margin:0 6px">↔</span>
-          <span style="font-weight:600">${escapeHtml(s.target_name)}</span>
-          <span style="font-size:10px;font-family:var(--mono);color:var(--muted);margin-left:10px">${created}</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px">
-          ${STATUS_BADGE[s.status] || STATUS_BADGE.cancelled}
-          ${canReject ? `<button class="btn btn-danger btn-sm" onclick="rejectAdminSwap('${s.id}',this)">Reject${s.status==='accepted'?' & Undo':''}</button>` : ''}
-        </div>
-      </div>
-      <div style="margin-top:10px;display:flex;gap:16px;flex-wrap:wrap;font-size:12px;font-family:var(--mono);color:var(--muted)">
-        <span>${escapeHtml(s.initiator_name)}: <strong style="color:var(--text)">${escapeHtml(s.initiator_location_name)}</strong> on ${iDate}</span>
-        <span>→ works</span>
-        <span>${escapeHtml(s.target_name)}: <strong style="color:var(--text)">${escapeHtml(s.target_location_name)}</strong> on ${tDate}</span>
-      </div>
+    const [state, tone] = (label[s.status] || label.cancelled)(s);
+    const created = new Date(s.created_at).toLocaleDateString('en-US',{month:'short',day:'numeric'});
+    return `<div class="wr-sw-row is-${escapeHtml(s.status)}">
+      <span class="wr-sw-who"><b>${escapeHtml(s.initiator_name)}</b> ↔ <b>${escapeHtml(s.target_name)}</b><em>asked ${created}</em></span>
+      <span class="wr-sw-sides">${side(s.initiator_name, s.initiator_location_name, s.initiator_date, s.initiator_start, s.initiator_end)}
+        ${side(s.target_name, s.target_location_name, s.target_date, s.target_start, s.target_end)}</span>
+      <span class="wr-os-state t-${tone}">${state}</span>
+      <span class="wr-os-act">${canReject ? `<button class="wr-btn" onclick="rejectAdminSwap('${s.id}',this)">${s.status==='accepted'?'Undo':'Reject'}</button>` : ''}</span>
     </div>`;
   }).join('') + (!swapsShowOlder && olderCount
-    ? `<button class="btn btn-ghost btn-sm show-older" onclick="swapsShowOlder=true;loadAdminSwaps()">Show ${olderCount} older</button>`
+    ? `<button class="wr-btn wr-sm wr-q-all" onclick="swapsShowOlder=true;loadAdminSwaps()">Show ${olderCount} older</button>`
     : '');
 }
 let swapsShowOlder=false;
