@@ -233,3 +233,35 @@ test('a house with no staff is listed for an open shift only in a range that hol
   const later = CV.coverage(base({ from: '2026-12-20', openShifts: [open] }));
   assert.strictEqual(house(later, C), undefined, 'not listed in a week without it');
 });
+
+describe('24/7 houses with all staff on the app', () => {
+  const only = id => l => l.id === id;
+
+  test('a house with nobody scheduled is listed, with the whole range as one gap', () => {
+    const cov = CV.coverage(base({ needs247: only(C) }));
+    const h = house(cov, C);
+    assert.ok(h, 'listed even with no staff');
+    assert.strictEqual(h.needs247, true);
+    assert.strictEqual(h.problems, 1);
+    assert.strictEqual(cov.gapItems.length, 1);
+    assert.deepStrictEqual(kinds(h.days[0]), ['gap 0-1440']);
+  });
+
+  test('the hours around a shift are gaps; the shift itself is not', () => {
+    const cov = CV.coverage(base({ days: 1, needs247: only(A),
+      shiftsByUser: { u1: [{ date: TODAY, start: '08:00', end: '16:00', locationId: A }] } }));
+    assert.deepStrictEqual(kinds(house(cov, A).days[0]), ['gap 0-480', 'on 480-960', 'gap 960-1440']);
+    assert.strictEqual(house(cov, A).problems, 2);
+    // Houses without the switches are unchanged: no gaps.
+    assert.strictEqual(cov.gapItems.every(x => x.location.id === A), true);
+  });
+
+  test('a gap happening now goes to the top of the action queue', () => {
+    const opts = base({ days: 1, needs247: only(A),
+      shiftsByUser: { u1: [{ date: TODAY, start: '08:00', end: '14:00', locationId: A }] } });
+    const q = CV.queue({ ...opts, coverage: CV.coverage(opts) });
+    assert.strictEqual(q[0].kind, 'gap');
+    assert.strictEqual(q[0].isNow, true);
+    assert.strictEqual(q[0].location.id, A);
+  });
+});

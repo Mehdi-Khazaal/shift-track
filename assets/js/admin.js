@@ -238,9 +238,13 @@ let nowView='list', nowSearch='', nowTick=null, nowLastData=0;
 const nowMapState = { el:'now-map', panel:'panel-now',     map:null, markers:{}, fitted:false };
 const cmdMapState = { el:'cmd-map', panel:'panel-command', map:null, markers:{}, fitted:false };
 
+// A house's empty hours count as gaps only when the admin has said it is
+// staffed 24/7 AND that everyone who works there uses the app.
+const houseNeeds247 = l => l.needs_247 !== false && l.all_staff_on_app === true;
+
 function nowModel(){
   return NowView.build({
-    now:new Date(), users:allUsers, locations:allLocs,
+    now:new Date(), users:allUsers, locations:allLocs, needs247:houseNeeds247,
     shiftsByUser:allShifts, basesByUser:allSchedules,
     suppressedByUser:allSuppressed, leaveByUser:allCallOffs, payWeekOf,
   });
@@ -607,7 +611,7 @@ function renderCommand(){
 }
 function drawCommand(){
   if(typeof CommandView==='undefined' || typeof NowView==='undefined') return;
-  const opts={ now:new Date(), users:allUsers, locations:allLocs, regions:allRegions,
+  const opts={ now:new Date(), users:allUsers, locations:allLocs, regions:allRegions, needs247:houseNeeds247,
     shiftsByUser:allShifts, basesByUser:allSchedules, suppressedByUser:allSuppressed,
     leaveByUser:allCallOffs, payWeekOf, openShifts:allOpenShifts };
   const m=NowView.build(opts);
@@ -638,7 +642,7 @@ function renderCmdKpis(m, ot, needs){
   const c=m.counts, tracked=m.houses.filter(h=>h.status!=='other').length;
   const empties=m.houses.filter(h=>h.status==='empty').sort(cmdByName).map(h=>h.location.name);
   const soonStarts=m.houses.flatMap(h=>h.soon.map(p=>p.startAbs));
-  const kinds={cover:'to cover',open:'open shift',leave:'leave',ot:'overtime'};
+  const kinds={cover:'to cover',gap:'gap',open:'open shift',leave:'leave',ot:'overtime'};
   const byKind={}; for(const i of needs) byKind[i.kind]=(byKind[i.kind]||0)+1;
   const k=(cls,label,val,sub,go)=>`<button class="wr-kpi ${cls}" onclick="${go}">
       <span class="k-label">${label}</span><span class="k-val">${val}</span><span class="k-sub">${escapeHtml(sub)}</span></button>`;
@@ -700,8 +704,8 @@ function renderCmdCoverage(cov){
   el.innerHTML=`<div class="wr-cov-grid">${head}${rows}</div>
     <div class="wr-cov-foot">
       <span><i class="on"></i>App staff scheduled</span><span><i class="lost"></i>Lost to leave or call-off</span>
-      <span><i class="open"></i>Open shift not filled</span><span><i class="none"></i>No app staff</span>
-      <span class="wr-cov-note">Each day runs midnight to midnight, with a tick every 6 hours. Hours with no app staff don't count as gaps yet: not everyone at the houses uses the app.</span>
+      <span><i class="open"></i>Open shift not filled</span><span><i class="gap"></i>Gap (24/7 house, all staff on the app)</span><span><i class="none"></i>No app staff</span>
+      <span class="wr-cov-note">Each day runs midnight to midnight, with a tick every 6 hours. Empty hours only count as gaps at houses set to "Staffed 24/7" and "All staff use the app".</span>
     </div>`;
 }
 
@@ -712,6 +716,13 @@ function cmdQ(type, tone, title, detail, due, dueTone, btns){
 }
 function cmdQueueItemHTML(it, nowAbs){
   const esc=escapeHtml;
+  if(it.kind==='gap'){
+    return cmdQ('Gap', 'red',
+      `${esc(it.location.name)} · ${cmdWhen(it.startAbs, nowAbs)} – ${cmdWhen(it.endAbs, nowAbs)}`,
+      it.isNow?'Nobody is scheduled there now (24/7 house)':'Nobody is scheduled (24/7 house)',
+      it.isNow?'NOW':`in ${cmdDur(it.startAbs-nowAbs)}`, it.isNow?'red':'amber',
+      `<button class="wr-btn wr-go" onclick="cmdPostOpenShift('${it.location.id}',${it.startAbs},${cmdGapEnd(it.startAbs,it.endAbs,nowAbs)})">Post open shift</button>`);
+  }
   if(it.kind==='cover'){
     return cmdQ('Cover', 'red',
       `${esc(it.location.name)} · ${nowName(it.user)} off ${cmdWhen(it.startAbs, nowAbs)} – ${cmdHM(it.endAbs)}`,
@@ -838,12 +849,16 @@ async function cmdApproveLeave(id, btn){
 // "Post open shift" from the queue: the open-shift form, filled in with the
 // house and hours that need covering. Nothing is posted until the admin
 // presses Post.
+// An open shift offered for a gap: at most 16 hours, from the next half hour
+// (or the gap's start, if later), so it starts and ends on a clean time.
+const cmdGapEnd = (s, e, nowAbs) => Math.min(e, Math.ceil(Math.max(s, nowAbs)/30)*30 + 16*60);
+
 function cmdPostOpenShift(locId, startAbs, endAbs){
   switchTab('openshifts');
   // Time already gone can't be covered: for a gap happening now, start at
   // the next half hour.
   const nowAbs=NowView.absOf(new Date());
-  if(startAbs<nowAbs) startAbs=Math.min(Math.ceil(nowAbs/30)*30, endAbs-30);
+  if(startAbs<=nowAbs) startAbs=Math.min(Math.ceil(nowAbs/30)*30, endAbs-30);
   const hm=abs=>{ const m=((abs%1440)+1440)%1440; return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`; };
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
   set('os-location', locId);
@@ -1315,13 +1330,13 @@ function renderUserDashboard(){
   tbody.innerHTML=allRows.map(s=>{
     const loc=allLocs.find(l=>l.id===s.locationId);
     const d=new Date(s.date+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
-    const noteBtn=s.isBase?'':`<button title="${s.adminNotes?s.adminNotes.slice(0,40):'Add admin note'}" onclick="editShiftNote('${s.id}',event)" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;color:${s.adminNotes?'var(--accent)':'var(--dim)'}">${s.adminNotes?'📝':'＋'}</button>`;
+    const noteBtn=s.isBase?'':`<button title="${s.adminNotes?escapeHtml(s.adminNotes.slice(0,40)):'Add admin note'}" onclick="editShiftNote('${s.id}',event)" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;color:${s.adminNotes?'var(--accent)':'var(--dim)'}">${s.adminNotes?'📝':'＋'}</button>`;
     // Pulled shifts are refused by the API (undo the pull instead), so no button.
     const delBtn=s.isPulled?'':`<button title="Remove this shift" onclick="removeShiftFromDash('${s.id}','${s.date}',${!!s.isBase},event)" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;color:var(--dim)">✕</button>`;
     const pullBadge=s.isPulled?`<span style="background:rgba(255,140,0,.15);color:#ff8c00;border:1px solid rgba(255,140,0,.3);border-radius:3px;font-size:9px;font-family:var(--mono);padding:1px 5px;margin-left:4px">PULL</span>`:'';
     const locCell=s.isPulled&&s.pulledFromLocationName
       ?`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div style="width:8px;height:8px;border-radius:2px;background:${loc?.color||'#888'};flex-shrink:0"></div><span style="text-decoration:line-through;opacity:.45;font-size:11px">${escapeHtml(s.pulledFromLocationName)}</span><span style="font-size:11px;color:var(--muted)">→</span>${loc?.name||'—'}</div>`
-      :`<div style="display:flex;align-items:center;gap:6px"><div style="width:8px;height:8px;border-radius:2px;background:${loc?.color||'#888'};flex-shrink:0"></div>${loc?.name||'—'}</div>`;
+      :`<div style="display:flex;align-items:center;gap:6px"><div style="width:8px;height:8px;border-radius:2px;background:${loc?.color||'#888'};flex-shrink:0"></div>${escapeHtml(loc?.name||'—')}</div>`;
     const payCell=s.isPulled&&s.pullBonus>0
       ?`${formatPay(s.p)} <span style="color:#ff8c00;font-size:10px">+$${s.pullBonus.toFixed(0)}</span>`
       :formatPay(s.p);
@@ -1817,8 +1832,8 @@ function exportPayrollPDF(){
         <tbody>
           ${periodPulls.map(p=>`<tr>
             <td class="mono">${new Date(String(p.pull_date).slice(0,10)+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}</td>
-            <td>${p.from_location_name||'—'}</td>
-            <td>${p.to_location_name||'—'}</td>
+            <td>${escapeHtml(p.from_location_name||'—')}</td>
+            <td>${escapeHtml(p.to_location_name||'—')}</td>
             <td class="mono">${String(p.shift_start||'').slice(0,5)}–${String(p.shift_end||'').slice(0,5)}</td>
             <td colspan="2" class="mono green">+${formatPay(parseFloat(p.bonus_amount||0))}</td>
           </tr>`).join('')}
@@ -1833,7 +1848,7 @@ function exportPayrollPDF(){
   </tfoot>`:`<tfoot><tr class="foot"><td colspan="4">Total</td><td class="mono">${totHrs.toFixed(2)}h</td><td class="mono green">${formatPay(_udashTotPay)}</td></tr></tfoot>`;
 
   const win=window.open('','_blank');
-  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Payroll — ${name}</title>
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Payroll — ${escapeHtml(name)}</title>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:32px;color:#111;font-size:13px}
@@ -1852,8 +1867,8 @@ function exportPayrollPDF(){
   </style></head><body>
   <div class="header">
     <div>
-      <h2>${name}</h2>
-      <div class="sub">Pay Period: ${label}</div>
+      <h2>${escapeHtml(name)}</h2>
+      <div class="sub">Pay Period: ${escapeHtml(label)}</div>
       <div class="sub" style="margin-top:2px">Generated ${new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})}</div>
     </div>
     <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
@@ -2093,12 +2108,13 @@ function renderLocs(){
     pin:noPin,
     region:l=>!l.region_id,
     spec:l=>!l.specialist_id,
+    gaps:houseNeeds247,
   };
   const n=f=>allLocs.filter(tests[f]).length;
   const chip=(f,label,tone)=>{ const c=n(f); return (f==='all'||c||locFilter===f)
     ?`<button class="wr-chip${locFilter===f?' active':''}${tone&&c?' is-'+tone:''}" role="tab" aria-selected="${locFilter===f}" onclick="setLocFilter('${f}')">${label}<b>${c}</b></button>`:''; };
   if(chips) chips.innerHTML=chip('all','All houses')+chip('empty','Empty now','red')+chip('pin','No map pin','amber')
-    +(allRegions.length?chip('region','No region','amber'):'')+chip('spec','No specialist');
+    +(allRegions.length?chip('region','No region','amber'):'')+chip('spec','No specialist')+chip('gaps','Gaps on','red');
 
   const tracked=m?m.houses.filter(h=>h.status!=='other').length:0;
   const pinless=allLocs.filter(noPin);
@@ -2139,7 +2155,9 @@ function locRowHTML(l, h, people, m){
   const color=/^#[0-9a-f]{3,8}$/i.test(l.color||'')?l.color:'#5b6878';
   const pos={tc:'TC',src:'SRC',dsp:'DSP'}[l.position_type];
   const gender={male:'♂ male',female:'♀ female'}[l.gender_type];
-  const tags=[pos,gender].filter(Boolean).map(t=>`<span class="wr-tag">${t}</span>`).join('');
+  const tags=[pos,gender].filter(Boolean).map(t=>`<span class="wr-tag">${t}</span>`).join('')
+    + (houseNeeds247(l)?'<span class="wr-tag is-red" title="Staffed 24/7 and all staff use the app: empty hours show as gaps">24/7 · gaps on</span>'
+      :l.needs_247===false?'<span class="wr-tag" title="Not staffed around the clock">not 24/7</span>':'');
   let now='<span class="wr-dim">—</span>';
   if(h && m){
     if(h.status==='on') now=`<button class="wr-link is-on" onclick="focusNowHouse('${l.id}')">${h.onNow.map(p=>nowName(p.user)).join(', ')}</button>`;
@@ -2198,6 +2216,8 @@ function openLocModal(id=null, presetRegionId=null){
   document.getElementById('loc-consumers').value='0';
   document.getElementById('loc-position-type').value='none';
   document.getElementById('loc-gender-type').value='mixed';
+  document.getElementById('loc-247').checked=true;
+  document.getElementById('loc-allapp').checked=false;
   _populateLocModalDropdowns(presetRegionId);
   if(id){
     const loc=allLocs.find(l=>l.id===id);
@@ -2212,6 +2232,8 @@ function openLocModal(id=null, presetRegionId=null){
       document.getElementById('loc-specialist').value=loc.specialist_id||'';
       document.getElementById('loc-position-type').value=loc.position_type||'none';
       document.getElementById('loc-gender-type').value=loc.gender_type||'mixed';
+      document.getElementById('loc-247').checked=loc.needs_247!==false;
+      document.getElementById('loc-allapp').checked=loc.all_staff_on_app===true;
     }
   }
   onLocPosTypeChange();
@@ -2423,13 +2445,15 @@ async function saveLoc(){
   const region_id=document.getElementById('loc-region').value||null;
   const specialist_id=document.getElementById('loc-specialist').value||null;
   const consumer_count=parseInt(document.getElementById('loc-consumers').value)||0;
+  const needs_247=document.getElementById('loc-247').checked;
+  const all_staff_on_app=document.getElementById('loc-allapp').checked;
   if(!name){ showToast('Enter a name',true); return; }
   if(position_type==='none'&&(isNaN(rate)||rate<0)){ showToast('Enter a valid rate',true); return; }
   const editId=document.getElementById('loc-edit-id').value;
   // The map pin, only when it was placed or moved in this form (see _locPin).
   const geo=_locPin&&_locPin.touched&&address?{lat:_locPin.lat,lng:_locPin.lng,label:address}:undefined;
   const res=await apiFetch(editId?`/api/locations/${editId}`:'/api/locations',
-    {method:editId?'PUT':'POST',body:{name,rate:isNaN(rate)?0:rate,color,address,phone,region_id,specialist_id,consumer_count,position_type,gender_type,geo}});
+    {method:editId?'PUT':'POST',body:{name,rate:isNaN(rate)?0:rate,color,address,phone,region_id,specialist_id,consumer_count,position_type,gender_type,geo,needs_247,all_staff_on_app}});
   if(!res?.ok){ showToast(res?.error||'Failed to save',true); return; }
   closeLocModal(); await loadAll(); showToast('Location saved');
 }
@@ -2562,7 +2586,7 @@ async function renderSchedList(){
       <div style="width:10px;height:10px;border-radius:2px;background:${b.color};flex-shrink:0"></div>
       <div style="flex:1;font-size:13px">
         <span style="font-weight:600">Week ${b.week} · ${DAYS_FULL[b.day_of_week]}</span>
-        <span style="color:var(--muted);font-family:var(--mono);font-size:11px;margin-left:8px">${b.location_name} · ${b.start_time?.slice(0,5)}–${b.end_time?.slice(0,5)}</span>
+        <span style="color:var(--muted);font-family:var(--mono);font-size:11px;margin-left:8px">${escapeHtml(b.location_name||'')} · ${b.start_time?.slice(0,5)}–${b.end_time?.slice(0,5)}</span>
       </div>
       <button class="btn btn-danger btn-sm" onclick="deleteSchedEntry('${b.id}')">✕</button>
     </div>`).join('');
@@ -2674,7 +2698,7 @@ function stfRange(){
 
 function stfCoverage(){
   const r = stfRange();
-  return { r, cov: CommandView.coverage({ now:new Date(), users:allUsers, locations:allLocs, regions:allRegions,
+  return { r, cov: CommandView.coverage({ now:new Date(), users:allUsers, locations:allLocs, regions:allRegions, needs247:houseNeeds247,
     shiftsByUser:allShifts, basesByUser:allSchedules, suppressedByUser:allSuppressed,
     leaveByUser:allCallOffs, payWeekOf, openShifts:allOpenShifts, from:r.from, days:r.days }) };
 }
@@ -2727,6 +2751,7 @@ function stfDayHTML(cov, today){
       ...d.people.map(p => ({ kind:'on', from:p.from, to:p.to, label:`${stfFirst(p.user)} ${cmdHM(p.startAbs)}–${cmdHM(p.endAbs)}`, tip:`${p.user.name||''} · ${cmdHM(p.startAbs)} – ${cmdHM(p.endAbs)}${p.isBase?' (regular schedule)':''}` })),
       ...d.lostBy.map(x => ({ kind:'lost', from:x.from, to:x.to, label:`${stfFirst(x.user)} off`, tip:`${x.user.name||''} is off (leave or call-off), nobody from the app covers ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}` })),
       ...d.openBy.map(x => ({ kind:'open', from:x.from, to:x.to, label:'Open shift', tip:`Open shift not filled · ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}` })),
+      ...d.segs.filter(s => s.kind==='gap').map(s => ({ kind:'gap', from:s.from, to:s.to, label:'Nobody', tip:`Nobody scheduled · ${s.from===0&&s.to===1440?"all day":`${cmdHM(s.from)} – ${cmdHM(s.to)}`} (24/7 house)` })),
     ].sort((a,b) => a.from - b.from);
     const lanes = [];
     for(const b of bars){
@@ -2795,17 +2820,26 @@ function renderStaffingProblems(cov){
   const items = [
     ...cov.lostItems.map(x => ({ kind:'lost', at:x.startAbs, x })),
     ...cov.openItems.map(x => ({ kind:'open', at:x.startAbs, x })),
+    ...(cov.gapItems||[]).map(x => ({ kind:'gap', at:x.startAbs, x })),
   ].sort((a,b) => a.at - b.at);
   document.getElementById('stf-p-sum').textContent = items.length ? `${items.length} in this range` : 'none';
   document.getElementById('stf-p-sum').className = items.length ? 'is-red' : '';
-  if(!items.length){ el.innerHTML = '<div class="wr-empty">No lost time or unfilled open shifts in this range.</div>'; return; }
+  if(!items.length){ el.innerHTML = '<div class="wr-empty">No lost time, unfilled open shifts or gaps in this range.</div>'; return; }
   el.innerHTML = items.map(({kind, x}) => {
-    const when = `${escapeHtml(cmdDateLabel(cmdDateOfAbs(x.startAbs)))} · ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}`;
+    const sDay = cmdDateOfAbs(x.startAbs), eDay = cmdDateOfAbs(x.endAbs - 1);
+    const when = sDay === eDay
+      ? `${escapeHtml(cmdDateLabel(sDay))} · ${cmdHM(x.startAbs)} – ${cmdHM(x.endAbs)}`
+      : `${escapeHtml(cmdDateLabel(sDay))} ${cmdHM(x.startAbs)} – ${escapeHtml(cmdDateLabel(cmdDateOfAbs(x.endAbs)))} ${cmdHM(x.endAbs)} · ${cmdDur(x.endAbs - x.startAbs)}`;
     const past = x.endAbs <= nowAbs;
     const due = past ? 'past' : x.startAbs <= nowAbs ? 'NOW' : `in ${cmdDur(x.startAbs - nowAbs)}`;
     if(kind === 'lost') return cmdQ('Cover', past?'grey':'red', `${escapeHtml(x.location.name)} · ${when}`,
       `${nowName(x.user)} is off and nobody from the app covers it`, due, past?'muted':x.startAbs<=nowAbs?'red':'amber',
       past ? '' : `<button class="wr-btn wr-go" onclick="cmdPostOpenShift('${x.location.id}',${x.startAbs},${x.endAbs})">Post open shift</button>`);
+    if(kind === 'gap'){
+      return cmdQ('Gap', past?'grey':'red', `${escapeHtml(x.location.name)} · ${when}`,
+        'Nobody scheduled at a 24/7 house', due, past?'muted':x.startAbs<=nowAbs?'red':'amber',
+        past ? '' : `<button class="wr-btn wr-go" onclick="cmdPostOpenShift('${x.location.id}',${x.startAbs},${cmdGapEnd(x.startAbs,x.endAbs,nowAbs)})">Post open shift</button>`);
+    }
     return cmdQ('Open shift', past?'grey':'amber', `${escapeHtml(x.location.name)} · ${when}`,
       'Posted, not filled yet', due, past?'muted':'amber', `<button class="wr-btn" onclick="switchTab('openshifts')">Open</button>`);
   }).join('');
@@ -2837,6 +2871,10 @@ function stfDetail(locId, date){
         ${x.endAbs>nowAbs?`<button class="wr-btn wr-go wr-sm" onclick="document.getElementById('staffing-day-modal').classList.remove('open');cmdPostOpenShift('${locId}',${x.startAbs},${x.endAbs})">Post open shift</button>`:''}</div>` })),
     ...d.openBy.map(x => ({ at:x.startAbs, html:`<div class="wr-detail-row"><i class="open"></i><b>Open shift</b>
         <span>${stfSpan(x.startAbs, x.endAbs, date)} · not filled</span></div>` })),
+    ...d.segs.filter(s => s.kind==='gap').map(s => { const ds = PayEngine.dayNumber(date)*1440, gs = ds+s.from, ge = ds+s.to;
+      return { at:gs, html:`<div class="wr-detail-row"><i class="gap"></i><b>Nobody</b>
+        <span>${s.from===0&&s.to===1440?"all day":stfSpan(gs, ge, date)} · 24/7 house, nobody scheduled</span>
+        ${ge>nowAbs?`<button class="wr-btn wr-go wr-sm" onclick="document.getElementById('staffing-day-modal').classList.remove('open');cmdPostOpenShift('${locId}',${gs},${cmdGapEnd(gs,ge,nowAbs)})">Post open shift</button>`:''}</div>` }; }),
   ].sort((a,b) => a.at - b.at).map(r => r.html).join('');
   document.getElementById('staffing-day-content').innerHTML = strip
     + (rows || '<div class="wr-empty">Nobody from the app is scheduled this day.</div>');
@@ -3039,9 +3077,9 @@ function renderEmpList(){
     const hire = u.hire_date ? 'Hired '+u.hire_date.slice(0,10) : '';
     const sel = empPickerSelected.has(u.id);
     return `<div class="emp-item${sel?' selected':''}" onclick="toggleEmpItem('${u.id}')">
-      <div class="emp-avatar">${initials}</div>
+      <div class="emp-avatar">${escapeHtml(initials)}</div>
       <div class="emp-item-info">
-        <div class="emp-item-name">${name}</div>
+        <div class="emp-item-name">${escapeHtml(name)}</div>
         ${hire?`<div class="emp-item-hire">${hire}</div>`:''}
       </div>
       <div class="emp-item-check">✓</div>
@@ -3062,7 +3100,7 @@ function renderEmpChips(){
     const u = allUsers.find(x=>x.id===id);
     if(!u) return '';
     const name = u.name||u.email.split('@')[0];
-    return `<div class="emp-chip"><span>${name}</span><span class="emp-chip-x" onclick="removeEmpItem('${id}')">×</span></div>`;
+    return `<div class="emp-chip"><span>${escapeHtml(name)}</span><span class="emp-chip-x" onclick="removeEmpItem('${id}')">×</span></div>`;
   }).join('');
 }
 

@@ -54,6 +54,9 @@
       for (const s of (o.shiftsByUser || {})[u.id] || []) if (s.date >= from && s.date <= to) ids.add(s.locationId);
       for (const b of (o.basesByUser || {})[u.id] || []) ids.add(b.locationId);
     }
+    // A house whose staff are all on the app and that is staffed 24/7 is
+    // always watched, even with nobody scheduled (then it shows as empty).
+    if (typeof o.needs247 === 'function') for (const l of o.locations || []) if (o.needs247(l)) ids.add(l.id);
     return ids;
   }
 

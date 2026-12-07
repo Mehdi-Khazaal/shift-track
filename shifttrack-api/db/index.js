@@ -418,6 +418,13 @@ async function migrate() {
     await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS gender_type TEXT NOT NULL DEFAULT 'mixed'`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS work_type TEXT NOT NULL DEFAULT 'regular'`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''`);
+    // Coverage switches (admin Coverage). needs_247: the house should always
+    // have someone on shift, as nearly every house does. all_staff_on_app:
+    // everyone who works there uses the app, so an hour with nobody from the
+    // app is a real gap. Coverage shows gaps only when both are on, so no
+    // house turns red until an admin says its staff are all on the app.
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS needs_247 BOOLEAN NOT NULL DEFAULT TRUE`);
+    await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS all_staff_on_app BOOLEAN NOT NULL DEFAULT FALSE`);
     // The phone's time zone name for reminders (utils/tz.js). NULL: the
     // server's APP_TIMEZONE is used, then the old fixed tz_offset.
     await pool.query(`ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS timezone TEXT`);

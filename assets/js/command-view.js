@@ -15,10 +15,10 @@
 //
 //  Time with no app staff is NOT shown as a gap: not everyone who works the
 //  houses uses the app yet, and overnight sleep is unlogged time between two
-//  shifts. Only lost and open time is a problem. needs247(location) is the
-//  place for a per-house "staffed 24/7 by app staff" switch; when it says yes,
-//  every uncovered hour at that house becomes a gap. No house has the setting
-//  yet, so nothing passes it today.
+//  shifts. Only lost and open time is a problem, except at a house where
+//  needs247(location) says yes (the admin turned on both "24/7" and "all
+//  staff use the app"): there every uncovered hour is a gap, and the house
+//  is listed even when nobody is scheduled.
 //
 //  Pure, like now-view.js, so the Node tests can require it. Loaded after
 //  pay-engine.js and now-view.js.
@@ -77,6 +77,7 @@
   //   needs247(location)  see the header
   //
   // Returns { dates, houses, lostItems, openItems, problems }. Each house:
+  //   gapItems [{ location, startAbs, endAbs }]  uncovered time at needs247 houses
   //   { location, problems, needs247, days: [{ date, problems, onMinutes,
   //     segs:   [{ kind: 'on'|'lost'|'open'|'gap', from, to }],
   //     people: [{ user, isBase, startAbs, endAbs, from, to }],  who works it
@@ -118,12 +119,13 @@
     const winS = PE.dayNumber(from) * DAY, winE = winS + n * DAY;
     const inWin = (s, e) => e > winS && s < winE;
     const clip = (list, ds, de) => list.map(([s, e]) => [Math.max(s, ds), Math.min(e, de)]).filter(([s, e]) => e > s);
-    const houses = [], lostItems = [], openItems = [];
+    const houses = [], lostItems = [], openItems = [], gapItems = [];
 
     for (const loc of o.locations || []) {
       const h = per.get(loc.id) || { work: [], ppl: [], lost: [], open: [] };
       const busy = h.work.some(([s, e]) => inWin(s, e)) || h.lost.some(l => inWin(l.s, l.e));
-      if (!tracked.has(loc.id) && !busy && !h.open.some(x => inWin(x.s, x.e))) continue;
+      const full = typeof o.needs247 === 'function' && !!o.needs247(loc);
+      if (!full && !tracked.has(loc.id) && !busy && !h.open.some(x => inWin(x.s, x.e))) continue;
       const work = union(h.work);
 
       const lostAll = [], lostMine = [];
@@ -150,8 +152,8 @@
       }
       const open = union(openAll);
 
-      const full = typeof o.needs247 === 'function' && !!o.needs247(loc);
       const gaps = full ? subtract(subtract(subtract([[winS, winE]], work), lost), open) : [];
+      for (const [s, e] of gaps) gapItems.push({ location: loc, startAbs: s, endAbs: e });
 
       // One problem per stretch, even when it runs past midnight into the next day.
       const problems = [...lost, ...open, ...gaps].filter(([s, e]) => e > winS && s < winE).length;
@@ -175,12 +177,13 @@
     }
 
     houses.sort((a, b) => b.problems - a.problems || String(a.location.name).localeCompare(String(b.location.name)));
-    return { dates, houses, lostItems, openItems, problems: houses.reduce((t, h) => t + h.problems, 0) };
+    return { dates, houses, lostItems, openItems, gapItems, problems: houses.reduce((t, h) => t + h.problems, 0) };
   }
 
   // What needs the admin, most urgent first. Kinds and order:
   //   cover  approved leave / a call-off left time with nobody, now (rank 0)
   //          or in the next 48 hours (rank 1)
+  //   gap    nobody scheduled at a needs247 house: now (0), in the next 48 hours (1)
   //   open   an open shift nobody has claimed starting within 48 hours (1);
   //          other open shifts still open (3)
   //   leave  a leave request waiting for a decision: within 3 days (2), later (3)
@@ -206,6 +209,13 @@
       const isNow = x.startAbs <= nowAbs;
       items.push({ kind: 'cover', rank: isNow ? 0 : 1, at: x.startAbs, isNow,
         location: x.location, user: x.user, startAbs: x.startAbs, endAbs: x.endAbs });
+    }
+
+    for (const x of cov.gapItems || []) {
+      if (x.endAbs <= nowAbs || x.startAbs >= nowAbs + H48) continue;
+      const isNow = x.startAbs <= nowAbs;
+      items.push({ kind: 'gap', rank: isNow ? 0 : 1, at: x.startAbs, isNow,
+        location: x.location, startAbs: x.startAbs, endAbs: x.endAbs });
     }
 
     for (const s of o.openShifts || []) {

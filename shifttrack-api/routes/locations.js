@@ -43,6 +43,10 @@ function positionTypeColor(regionName, posType) {
   return null;
 }
 
+// The coverage switches (db/index.js): true or false sets one; anything else
+// (left out, as the classic admin does) leaves it as it is.
+const flag = v => (v === true || v === false) ? v : null;
+
 // GET /api/locations
 router.get('/', auth, async (req, res) => {
   try {
@@ -82,15 +86,17 @@ router.post('/', auth, adminOnly, async (req, res) => {
     const geo = pickedGeo(req.body.geo, address);
     const result = await db.query(
       `INSERT INTO locations (name, color, rate, address, phone, region_id, specialist_id, consumer_count, position_type, gender_type, created_by,
-                              lat, lng, geo_label, geo_address, geo_status, geo_source, geo_at)
+                              lat, lng, geo_label, geo_address, geo_status, geo_source, geo_at, needs_247, all_staff_on_app)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
                $12,$13,$14,
                CASE WHEN $12::float8 IS NULL THEN NULL ELSE $4 END,
                CASE WHEN $12::float8 IS NULL THEN NULL ELSE 'ok' END,
                CASE WHEN $12::float8 IS NULL THEN NULL ELSE 'picked' END,
-               CASE WHEN $12::float8 IS NULL THEN NULL ELSE NOW() END) RETURNING *`,
+               CASE WHEN $12::float8 IS NULL THEN NULL ELSE NOW() END,
+               COALESCE($15::boolean, TRUE), COALESCE($16::boolean, FALSE)) RETURNING *`,
       [name, color || '#5b8fff', parseFloat(rate), address || '', phone || '', region_id || null, specialist_id || null, consumer_count || 0, position_type, gender_type, req.userId,
-       geo ? geo.lat : null, geo ? geo.lng : null, geo ? geo.label : null]
+       geo ? geo.lat : null, geo ? geo.lng : null, geo ? geo.label : null,
+       flag(req.body.needs_247), flag(req.body.all_staff_on_app)]
     );
     res.status(201).json({ ok: true, location: result.rows[0] });
     // Drive times for the new house; never holds up or fails the save.
@@ -122,17 +128,19 @@ router.put('/:id', auth, adminOnly, async (req, res) => {
     const prev = await db.query('SELECT address FROM locations WHERE id=$1', [req.params.id]);
     if(!prev.rows.length) return res.status(404).json({ ok: false, error: 'Location not found' });
     const addressChanged = (prev.rows[0].address || '') !== (address || '');
-    const params = [name, color || '#5b8fff', parseFloat(rate), address || '', phone || '', region_id || null, specialist_id || null, consumer_count || 0, position_type, gender_type, req.params.id];
+    const params = [name, color || '#5b8fff', parseFloat(rate), address || '', phone || '', region_id || null, specialist_id || null, consumer_count || 0, position_type, gender_type, req.params.id,
+                    flag(req.body.needs_247), flag(req.body.all_staff_on_app)];
     let geoSql = '';
     if (geo) {
-      geoSql = `, lat=$12, lng=$13, geo_label=$14, geo_address=$4, geo_status='ok', geo_source='picked', geo_at=NOW()`;
+      geoSql = `, lat=$14, lng=$15, geo_label=$16, geo_address=$4, geo_status='ok', geo_source='picked', geo_at=NOW()`;
       params.push(geo.lat, geo.lng, geo.label);
     } else if (addressChanged) {
       geoSql = `, lat=NULL, lng=NULL, geo_label=NULL, geo_address=NULL, geo_status=NULL, geo_source=NULL, geo_at=NULL`;
     }
     const result = await db.query(
       `UPDATE locations
-       SET name=$1, color=$2, rate=$3, address=$4, phone=$5, region_id=$6, specialist_id=$7, consumer_count=$8, position_type=$9, gender_type=$10${geoSql}
+       SET name=$1, color=$2, rate=$3, address=$4, phone=$5, region_id=$6, specialist_id=$7, consumer_count=$8, position_type=$9, gender_type=$10,
+           needs_247=COALESCE($12::boolean, needs_247), all_staff_on_app=COALESCE($13::boolean, all_staff_on_app)${geoSql}
        WHERE id=$11 RETURNING *`,
       params
     );

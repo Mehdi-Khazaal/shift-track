@@ -179,3 +179,9 @@ test('clockOf gives the clock time and how many days from today', () => {
   assert.deepStrictEqual(NowView.clockOf(PE.absRange({ date: TODAY, start: '22:00', end: '06:00' }).end, nowAbs), { time: '06:00', dayOffset: 1 });
   assert.strictEqual(NowView.clockOf(PE.absRange({ date: YESTERDAY, start: '08:00', end: '09:00' }).start, nowAbs).dayOffset, -1);
 });
+
+test('a 24/7 house with all staff on the app shows as empty when nobody is on', () => {
+  const m = NowView.build({ now: NOW, users: [], locations, payWeekOf: () => 1, needs247: l => l.id === D });
+  assert.strictEqual(m.houses.find(h => h.location.id === D).status, 'empty');
+  assert.strictEqual(m.houses.find(h => h.location.id === C).status, 'other');
+});
