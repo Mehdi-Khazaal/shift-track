@@ -39,19 +39,54 @@
 
   <div class="tabs">
     <div id="tab-indicator"></div>
-    <div class="tab active" onclick="switchTab('overview',this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg><span>Overview</span></div>
-    <div class="tab" onclick="switchTab('users',this)"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Users</span></div>
-    <div class="tab" onclick="switchTab('staffing',this)"><svg viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg><span>Staffing</span></div>
-    <div class="tab" onclick="switchTab('locations',this)"><svg viewBox="0 0 24 24"><path d="M12 21s7-4.4 7-11a7 7 0 0 0-14 0c0 6.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Locations</span></div>
-    <div class="tab" onclick="switchTab('openshifts',this)"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Open Shifts</span></div>
-    <div class="tab" onclick="switchTab('swaps',this)"><svg viewBox="0 0 24 24"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg><span>Swaps</span></div>
-    <div class="tab" id="tab-leave-btn" onclick="switchTab('leave',this)"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/><path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h8"/></svg><span>Leave</span><span id="leave-pending-badge" style="display:none;background:var(--red);color:#fff;border-radius:99px;font-size:9px;padding:1px 5px;margin-left:4px;font-family:var(--mono);vertical-align:middle"></span></div>
+    <!-- On phones the bar shows Now, Staffing, Users, Leave and More; the
+         .tab-secondary tabs move into the More menu (#more-menu). -->
+    <div class="tab active" data-tab="now" onclick="switchTab('now',this)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Now</span></div>
+    <div class="tab tab-secondary" data-tab="overview" onclick="switchTab('overview',this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg><span>Overview</span></div>
+    <div class="tab" data-tab="users" onclick="switchTab('users',this)"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Users</span></div>
+    <div class="tab" data-tab="staffing" onclick="switchTab('staffing',this)"><svg viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg><span>Staffing</span></div>
+    <div class="tab tab-secondary" data-tab="locations" onclick="switchTab('locations',this)"><svg viewBox="0 0 24 24"><path d="M12 21s7-4.4 7-11a7 7 0 0 0-14 0c0 6.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Locations</span></div>
+    <div class="tab tab-secondary" data-tab="openshifts" onclick="switchTab('openshifts',this)"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Open Shifts</span></div>
+    <div class="tab tab-secondary" data-tab="swaps" onclick="switchTab('swaps',this)"><svg viewBox="0 0 24 24"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg><span>Swaps</span></div>
+    <div class="tab" data-tab="leave" id="tab-leave-btn" onclick="switchTab('leave',this)"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/><path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h8"/></svg><span>Leave</span><span id="leave-pending-badge" style="display:none;background:var(--red);color:#fff;border-radius:99px;font-size:9px;padding:1px 5px;margin-left:4px;font-family:var(--mono);vertical-align:middle"></span></div>
+    <div class="tab tab-more" data-tab="more" onclick="toggleMoreMenu(event)"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></div>
+  </div>
+
+  <!-- Phone only: the tabs that don't fit in the bottom bar -->
+  <div class="more-menu" id="more-menu" hidden>
+    <button onclick="moreGo('overview')">Pay overview</button>
+    <button onclick="moreGo('locations')">Houses (Locations)</button>
+    <button onclick="moreGo('openshifts')">Open shifts</button>
+    <button onclick="moreGo('swaps')">Swaps</button>
   </div>
 
   <div class="content">
 
+    <!-- NOW: who is on shift right now, list and map (assets/js/now-view.js) -->
+    <div class="panel active" id="panel-now">
+      <div class="sec-hd">
+        <div><h2>On shift now</h2><p id="now-sub">Loading…</p></div>
+        <div class="now-tools">
+          <div class="now-viewtog" role="tablist">
+            <button class="now-vbtn active" data-v="list" onclick="setNowView('list')">List</button>
+            <button class="now-vbtn" data-v="map" onclick="setNowView('map')">Map</button>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="refreshNow(this)">↻ Refresh</button>
+        </div>
+      </div>
+      <div class="now-stats" id="now-stats"></div>
+      <input type="search" id="now-search" class="now-search" placeholder="Search a house or a person…" oninput="onNowSearch(this.value)" autocomplete="off"/>
+      <div class="now-layout" id="now-layout" data-view="list">
+        <div class="now-list" id="now-list"><div class="empty" style="padding:32px">Loading…</div></div>
+        <div class="now-mapwrap">
+          <div id="now-map" class="now-map"></div>
+          <div class="now-legend"><span><i class="now-dot is-on"></i>Someone on now</span><span><i class="now-dot is-empty"></i>Empty</span><span><i class="now-dot is-other"></i>Other house</span></div>
+        </div>
+      </div>
+    </div>
+
     <!-- OVERVIEW -->
-    <div class="panel active" id="panel-overview">
+    <div class="panel" id="panel-overview">
       <div class="sec-hd">
         <div><h2>Overview</h2><p id="ov-period-desc">Current pay period summary across all employees</p></div>
         <div style="display:flex;align-items:center;gap:8px">
@@ -70,7 +105,7 @@
       <div class="overview-command-layout">
         <div class="overview-main">
       <div class="tbl-wrap">
-        <table>
+        <table class="stack-sm">
           <thead><tr><th>Employee</th><th>This period hrs</th><th>OT hrs</th><th>Est. pay</th><th>Shifts</th></tr></thead>
           <tbody id="overview-tbody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
         </table>
@@ -339,7 +374,7 @@
         </select>
       </div>
       <div class="tbl-wrap">
-        <table>
+        <table class="stack-sm">
           <thead><tr><th>Employee</th><th>Type</th><th>Date</th><th>Hours</th><th>Status</th><th>Note / Reason</th><th>Actions</th></tr></thead>
           <tbody id="leave-all-tbody"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
         </table>
@@ -680,7 +715,7 @@
       <div class="stat-box accent"><div class="val" id="udash-count">—</div><div class="lbl">shifts</div></div>
       <div class="stat-box" style="cursor:pointer;border-style:dashed;opacity:.8" onclick="openPullModal()" title="Create shift pull for this employee">
         <div class="val" style="font-size:20px;line-height:1.2">＋</div>
-        <div class="lbl">pull bonus</div>
+        <div class="lbl">add a pull</div>
       </div>
     </div>
     <div class="tbl-wrap">
@@ -764,6 +799,7 @@
 
 <script src="assets/js/holidays.js"></script>
 <script src="assets/js/pay-engine.js"></script>
+<script src="assets/js/now-view.js"></script>
 <script src="assets/js/admin.js"></script>
 </body>
 </html>

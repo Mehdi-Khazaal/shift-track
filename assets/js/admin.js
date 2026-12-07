@@ -103,8 +103,12 @@ function switchTab(name,el){
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   el.classList.add('active');
+  // On phones those tabs live in the More menu, so More lights up instead.
+  if(el.classList.contains('tab-secondary')) document.querySelector('.tab-more')?.classList.add('active');
+  closeMoreMenu();
   document.getElementById('panel-'+name).classList.add('active');
   updateTabIndicator();
+  if(name==='now'){ renderNow(); startNowTimers(); } else stopNowTimers();
   if(name==='staffing')    renderStaffing();
   if(name==='openshifts')  { populateOsForm(); loadOpenShifts(); }
   if(name==='swaps')       loadAdminSwaps();
@@ -136,14 +140,7 @@ async function loadAll(){
     if(settingsRes?.ok && settingsRes.settings?.pp_anchor)
       PP_ANCHOR = settingsRes.settings.pp_anchor.slice(0,10);
 
-    allSuppressed = {};
-    if(suppRes?.ok) {
-      for(const row of suppRes.suppressed){
-        if(!allSuppressed[row.user_id]) allSuppressed[row.user_id] = new Set();
-        allSuppressed[row.user_id].add(row.date);
-      }
-    }
-
+    setSuppressed(suppRes);
     setCallOffs(leaveRes);
 
     // Everyone's shifts and schedules in one request (it used to be two per
@@ -155,6 +152,9 @@ async function loadAll(){
     renderUsers();
     renderLocs();
     renderManageUsers();
+    nowLastData=Date.now();
+    renderNow();
+    if(document.getElementById('panel-now')?.classList.contains('active')) startNowTimers();
     showToast('Ready ✓');
     loadTravelStatus();
   }catch(e){
@@ -186,6 +186,248 @@ async function loadAllShiftsAndSchedules(){
     if(scr?.ok) allSchedules[u.id]= scr.schedule.map(normalizeBase);
   }));
 }
+
+// ══════════════════════════════
+//  NOW: who is on shift right now, as a list and a map
+//  (rules in assets/js/now-view.js). Re-drawn every minute while the tab is
+//  open; the shifts, cancelled dates and leave are re-fetched every 5 minutes.
+// ══════════════════════════════
+let nowView='list', nowSearch='', nowMap=null, nowMarkers={}, nowMapFitted=false, nowTick=null, nowLastData=0;
+
+function nowModel(){
+  return NowView.build({
+    now:new Date(), users:allUsers, locations:allLocs,
+    shiftsByUser:allShifts, basesByUser:allSchedules,
+    suppressedByUser:allSuppressed, leaveByUser:allCallOffs, payWeekOf,
+  });
+}
+
+// "15:00" -> "3:00 PM"
+function nowTime12(t){
+  const [h,m]=t.split(':').map(Number);
+  return `${h%12||12}:${String(m).padStart(2,'0')} ${h<12?'AM':'PM'}`;
+}
+// An absolute minute as "3:00 PM", "tomorrow 10:00 AM" or "Mon 10:00 AM".
+function nowWhen(abs, nowAbs){
+  const c=NowView.clockOf(abs, nowAbs);
+  const t=nowTime12(c.time);
+  if(c.dayOffset===0) return t;
+  if(c.dayOffset===1) return `tomorrow ${t}`;
+  if(c.dayOffset===-1) return `yesterday ${t}`;
+  const d=new Date(); d.setDate(d.getDate()+c.dayOffset);
+  return `${d.toLocaleDateString('en-US',{weekday:'short'})} ${t}`;
+}
+const nowName = u => escapeHtml(u.name || (u.email||'').split('@')[0]);
+const nowPos  = u => u.position ? `<span class="badge ${POSITIONS.includes(u.position)?u.position.toLowerCase():'pos'}">${escapeHtml(u.position)}</span>` : '';
+
+function nowHouseHTML(h, nowAbs){
+  const loc=h.location;
+  const people=h.onNow.map(p=>`<div class="now-person">
+      <span class="now-pname">${nowName(p.user)}</span>${nowPos(p.user)}
+      <span class="now-until">until ${nowWhen(p.endAbs, nowAbs)}</span>
+    </div>`).join('');
+  const soon=h.soon.length
+    ? `<div class="now-soon">Next: ${h.soon.map(p=>`${nowName(p.user)} at ${nowWhen(p.startAbs, nowAbs)}`).join(' · ')}</div>`
+    : '';
+  const state = h.status==='on' ? `${h.onNow.length} on` : h.status==='empty' ? 'Empty' : '';
+  // Status classes are prefixed "is-": the admin page already has a global
+  // .empty style (for "nothing here" messages) that would otherwise apply.
+  return `<div class="now-house is-${h.status}" onclick="focusNowHouse('${loc.id}')">
+    <div class="now-house-hd">
+      <i class="now-dot is-${h.status}"></i>
+      <span class="now-house-name">${escapeHtml(loc.name)}</span>
+      ${state?`<span class="now-state is-${h.status}">${state}</span>`:''}
+    </div>
+    ${people || (h.status==='empty' ? '<div class="now-nobody">Nobody on shift right now</div>' : '')}
+    ${soon}
+  </div>`;
+}
+
+function renderNow(){
+  const panel=document.getElementById('panel-now');
+  if(!panel || typeof NowView==='undefined') return;
+  const m=nowModel();
+  const c=m.counts;
+  document.getElementById('now-sub').textContent=
+    `${new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})} · updated ${new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}`;
+  document.getElementById('now-stats').innerHTML=`
+    <div class="now-stat is-on"><b>${c.people}</b><span>on shift</span></div>
+    <div class="now-stat"><b>${c.housesOn}</b><span>houses staffed</span></div>
+    <div class="now-stat ${c.empty?'is-empty':''}"><b>${c.empty}</b><span>empty</span></div>
+    <div class="now-stat"><b>${c.soon}</b><span>starting soon</span></div>`;
+
+  // Regions in name order, "No region" last. Inside each, empty houses first
+  // so gaps can't be missed, then staffed ones by name.
+  const shown=m.houses.filter(h=>NowView.matches(h, nowSearch));
+  const searching=!!nowSearch.trim();
+  const regionName=id=>allRegions.find(r=>r.id===id)?.name;
+  const groups=new Map();
+  for(const h of shown){
+    if(h.status==='other' && !searching) continue;
+    const key=regionName(h.location.region_id) ? h.location.region_id : '';
+    if(!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(h);
+  }
+  const order=[...groups.keys()].sort((a,b)=>(a===''?1:0)-(b===''?1:0) || String(regionName(a)).localeCompare(String(regionName(b))));
+  const rank={empty:0,on:1,other:2};
+  let html=order.map(key=>{
+    const hs=groups.get(key).sort((a,b)=>rank[a.status]-rank[b.status] || a.location.name.localeCompare(b.location.name));
+    const on=hs.filter(h=>h.status==='on').length, empty=hs.filter(h=>h.status==='empty').length;
+    return `<section class="now-region">
+      <div class="now-region-hd"><span>${escapeHtml(regionName(key)||'No region')}</span>
+        <span class="now-region-count">${on} staffed${empty?` · <b class="red">${empty} empty</b>`:''}</span></div>
+      <div class="now-houses">${hs.map(h=>nowHouseHTML(h, m.nowAbs)).join('')}</div>
+    </section>`;
+  }).join('');
+  const others=m.houses.filter(h=>h.status==='other');
+  if(!searching && others.length){
+    html+=`<details class="now-others"><summary>Other houses (${others.length}) · no app staff scheduled</summary>
+      <div class="now-others-list">${others.sort((a,b)=>a.location.name.localeCompare(b.location.name))
+        .map(h=>`<span onclick="focusNowHouse('${h.location.id}')">${escapeHtml(h.location.name)}</span>`).join('')}</div></details>`;
+  }
+  if(!html) html=`<div class="empty" style="padding:32px">${searching?'No house or person matches that search.':'Nobody is scheduled right now.'}</div>`;
+  // Every empty house at the very top, whatever region it is in, so a gap is
+  // the first thing on the page.
+  const emptyNow=m.houses.filter(h=>h.status==='empty').sort((a,b)=>a.location.name.localeCompare(b.location.name));
+  if(!searching && emptyNow.length){
+    html=`<div class="now-alert"><b>${emptyNow.length} empty right now:</b> ${emptyNow
+      .map(h=>`<span onclick="focusNowHouse('${h.location.id}')">${escapeHtml(h.location.name)}</span>`).join('')}</div>`+html;
+  }
+  document.getElementById('now-list').innerHTML=html;
+  updateNowMap(m);
+}
+
+function onNowSearch(v){ nowSearch=v; renderNow(); }
+
+async function setNowView(v){
+  nowView=v;
+  document.getElementById('now-layout').dataset.view=v;
+  document.querySelectorAll('.now-vbtn').forEach(b=>b.classList.toggle('active', b.dataset.v===v));
+  if(v==='map') await updateNowMap(nowModel());
+}
+
+async function refreshNow(btn){
+  if(btn){ btn.disabled=true; }
+  try{ await refreshNowData(); } finally { if(btn) btn.disabled=false; }
+}
+
+// Re-fetch only what "who's on now" depends on.
+async function refreshNowData(){
+  const [suppRes, leaveRes] = await Promise.all([
+    apiFetch('/api/admin/suppressed-dates').catch(()=>null),
+    apiFetch('/api/leave/admin/requests?status=approved').catch(()=>null),
+    loadAllShiftsAndSchedules(),
+  ]);
+  // Keep what we had if an answer failed: wiping the cancelled dates or the
+  // leave would show people on leave as on shift until the next refresh.
+  if(suppRes?.ok) setSuppressed(suppRes);
+  if(leaveRes?.ok) setCallOffs(leaveRes);
+  if(suppRes?.ok && leaveRes?.ok) nowLastData=Date.now();
+  renderNow();
+}
+
+function startNowTimers(){
+  stopNowTimers();
+  nowLastData=nowLastData||Date.now();
+  nowTick=setInterval(()=>{
+    if(document.hidden) return;
+    if(Date.now()-nowLastData > 5*60*1000) refreshNowData().catch(()=>renderNow());
+    else renderNow();
+  }, 60*1000);
+}
+function stopNowTimers(){ if(nowTick){ clearInterval(nowTick); nowTick=null; } }
+document.addEventListener('visibilitychange',()=>{
+  // Coming back to a tab left open for a while: bring it up to date at once.
+  if(!document.hidden && nowTick && Date.now()-nowLastData > 60*1000) refreshNowData().catch(()=>renderNow());
+});
+
+// ── The map: a pin per house with a map point, coloured by who's on now ──
+const nowMapVisible = () => {
+  const el=document.getElementById('now-map');
+  return el && el.offsetParent!==null && document.getElementById('panel-now').classList.contains('active');
+};
+
+function nowPinIcon(h){
+  const n=h.onNow.length;
+  return L.divIcon({ className:'now-pin', iconSize:[28,28], iconAnchor:[14,14],
+    html:`<span class="now-pin-dot is-${h.status}">${h.status==='on'?n:h.status==='empty'?'!':''}</span>` });
+}
+
+function nowPopupHTML(h, nowAbs){
+  const loc=h.location;
+  const region=allRegions.find(r=>r.id===loc.region_id)?.name;
+  const people=h.onNow.length
+    ? h.onNow.map(p=>`<div class="now-pop-person"><b>${nowName(p.user)}</b> ${nowPos(p.user)}<span>until ${nowWhen(p.endAbs, nowAbs)}</span></div>`).join('')
+    : `<div class="now-pop-none">${h.status==='empty'?'Nobody on shift right now':'No app staff scheduled'}</div>`;
+  const soon=h.soon.length ? `<div class="now-pop-soon">Next: ${h.soon.map(p=>`${nowName(p.user)} at ${nowWhen(p.startAbs, nowAbs)}`).join(' · ')}</div>` : '';
+  const addr=loc.address ? `<button class="now-pop-link" data-addr="${escapeHtml(loc.address)}" onclick="openMapAddress(this.dataset.addr)">📍 ${escapeHtml(loc.address)}</button>` : '';
+  const phone=loc.phone ? `<a class="now-pop-link" href="tel:${escapeHtml(loc.phone)}">📞 ${escapeHtml(loc.phone)}</a>` : '';
+  return `<div class="now-pop"><div class="now-pop-title">${escapeHtml(loc.name)}</div>
+    ${region?`<div class="now-pop-region">${escapeHtml(region)}</div>`:''}${people}${soon}${addr}${phone}</div>`;
+}
+
+async function updateNowMap(m){
+  if(!nowMapVisible()) return;
+  try{ await loadLeaflet(); }catch(e){ document.getElementById('now-map').innerHTML='<div class="empty" style="padding:32px">The map could not load.</div>'; return; }
+  if(!nowMap){
+    nowMap=L.map('now-map',{ zoomControl:true });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{ maxZoom:19, attribution:'© OpenStreetMap contributors' }).addTo(nowMap);
+  }
+  nowMap.invalidateSize();
+  const seen=new Set();
+  const pts=[];
+  for(const h of m.houses){
+    const loc=h.location;
+    if(loc.lat==null || loc.lng==null) continue;
+    const ll=[Number(loc.lat), Number(loc.lng)];
+    pts.push(ll); seen.add(loc.id);
+    let mk=nowMarkers[loc.id];
+    if(!mk){
+      mk=nowMarkers[loc.id]=L.marker(ll,{ icon:nowPinIcon(h), riseOnHover:true }).addTo(nowMap);
+      mk.bindTooltip(escapeHtml(loc.name),{ direction:'top', offset:[0,-12] });
+      mk.bindPopup('',{ maxWidth:260 });
+    } else {
+      mk.setLatLng(ll);
+      mk.setIcon(nowPinIcon(h));
+    }
+    mk.setZIndexOffset(h.status==='empty'?1000:h.status==='on'?500:0);
+    mk.setPopupContent(nowPopupHTML(h, m.nowAbs));
+  }
+  for(const id of Object.keys(nowMarkers)){
+    if(!seen.has(id)){ nowMarkers[id].remove(); delete nowMarkers[id]; }
+  }
+  if(!nowMapFitted && pts.length){
+    nowMap.fitBounds(pts,{ padding:[30,30], maxZoom:13 });
+    nowMapFitted=true;
+  }
+}
+
+// Tapping a house in the list shows it on the map (switching to the map on phones).
+// Waits for the map and its pins (the map library loads on first use).
+async function focusNowHouse(id){
+  if(document.getElementById('now-layout').dataset.view!=='map' && window.matchMedia('(max-width:980px)').matches) await setNowView('map');
+  else await updateNowMap(nowModel());
+  const mk=nowMarkers[id];
+  if(!mk || !nowMap) return;
+  nowMap.setView(mk.getLatLng(), Math.max(nowMap.getZoom(), 14));
+  mk.openPopup();
+}
+
+// ── Phone "More" menu: the tabs that don't fit in the bottom bar ──
+function toggleMoreMenu(e){
+  if(e) e.stopPropagation();
+  const m=document.getElementById('more-menu');
+  m.hidden=!m.hidden;
+}
+function closeMoreMenu(){ const m=document.getElementById('more-menu'); if(m) m.hidden=true; }
+function moreGo(name){
+  const tab=document.querySelector(`.tab[data-tab="${name}"]`);
+  if(tab) switchTab(name, tab);
+  closeMoreMenu();
+}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#more-menu') && !e.target.closest('.tab-more')) closeMoreMenu();
+});
 
 // ── Avatar helper (used in render functions) ──
 function makeAvatar(name) {
@@ -357,11 +599,11 @@ function renderOverview(){
     const sched=allSchedules[u.id]||[];
     const {pay,hrs,ot,count}=computePayForShifts(shifts,sched,ymds,u.id);
     return `<tr>
-      <td><div style="display:flex;align-items:center;gap:10px">${makeAvatar(u.name||u.email.split('@')[0])}<div><div style="font-weight:600">${u.name||u.email.split('@')[0]}</div></div></div></td>
-      <td class="mono">${hrs.toFixed(1)} hrs</td>
-      <td class="mono" style="color:${ot>0?'var(--orange)':'var(--muted)'}">${ot.toFixed(1)} hrs</td>
-      <td class="mono" style="color:var(--green);font-weight:700">${formatPay(pay)}</td>
-      <td class="mono">${count}</td>
+      <td class="stack-full"><div style="display:flex;align-items:center;gap:10px">${makeAvatar(u.name||u.email.split('@')[0])}<div><div style="font-weight:600">${u.name||u.email.split('@')[0]}</div></div></div></td>
+      <td class="mono" data-label="Hours">${hrs.toFixed(1)} hrs</td>
+      <td class="mono" data-label="Overtime" style="color:${ot>0?'var(--orange)':'var(--muted)'}">${ot.toFixed(1)} hrs</td>
+      <td class="mono" data-label="Est. pay" style="color:var(--green);font-weight:700">${formatPay(pay)}</td>
+      <td class="mono" data-label="Shifts">${count}</td>
     </tr>`;
   });
 
@@ -2175,7 +2417,7 @@ function renderStaffingWeek(wkDates, today){
     });
     const countBadge = userMap.size
       ? `<div class="stf-house-count" style="color:${c};background:${c}20">${userMap.size} staff</div>`
-      : `<div class="stf-house-count" style="color:var(--dim);background:var(--bg3)">No staff</div>`;
+      : `<div class="stf-house-count" style="color:var(--muted);background:var(--bg3);border:1px dashed var(--border2)">No staff</div>`;
     const dayHeaders = wkDates.map((d,i)=>{
       const isToday = ymds[i] === todayYMD;
       return `<th style="${isToday?'color:var(--accent)':''}">${DAY_ABBR[i]}<br><span style="font-size:9px;opacity:.7">${d.getDate()}</span></th>`;
@@ -2220,7 +2462,7 @@ function renderStaffingDay(dateStr, today){
     const entries = staffing[loc.id] || [];   // one per person: the headcount
     const countBadge = entries.length
       ? `<div class="stf-house-count" style="color:${c};background:${c}20">${entries.length} staff</div>`
-      : `<div class="stf-house-count" style="color:var(--dim);background:var(--bg3)">No staff</div>`;
+      : `<div class="stf-house-count" style="color:var(--muted);background:var(--bg3);border:1px dashed var(--border2)">No staff</div>`;
     const listHtml = entries.length
       ? staffingRows(entries).map(e => {
           const name = e.user.name || e.user.email.split('@')[0];
@@ -2526,6 +2768,7 @@ async function loadOpenShifts(){
 }
 
 function renderOpenShiftsList(shifts){
+  _osLast = shifts;
   const el = document.getElementById('os-list');
   if(!shifts.length){ el.innerHTML='<div class="empty">No open shifts yet</div>'; return; }
 
@@ -2583,9 +2826,16 @@ function renderOpenShiftsList(shifts){
       </div>`).join('');
   }
 
+  // Claimed and expired ones from the last 60 days unless asked for more, so
+  // the list stays short as history builds up. Open ones always show.
+  const cutoffDay = toYMD(new Date(Date.now() - 60*86400000));
+  const isRecent = s => String(s.date||'').slice(0,10) >= cutoffDay;
   const open=shifts.filter(s=>s.status==='open');
-  const claimed=shifts.filter(s=>s.status==='claimed');
-  const expired=shifts.filter(s=>s.status==='expired');
+  const claimedAll=shifts.filter(s=>s.status==='claimed');
+  const expiredAll=shifts.filter(s=>s.status==='expired');
+  const claimed=osShowOlder?claimedAll:claimedAll.filter(isRecent);
+  const expired=osShowOlder?expiredAll:expiredAll.filter(isRecent);
+  const olderOs=(claimedAll.length-claimed.length)+(expiredAll.length-expired.length);
 
   let html='';
 
@@ -2616,8 +2866,10 @@ function renderOpenShiftsList(shifts){
       <div style="display:none">${renderGroups(expired)}</div>
     </div>`;
 
+  if(!osShowOlder && olderOs) html+=`<button class="btn btn-ghost btn-sm show-older" onclick="osShowOlder=true;renderOpenShiftsList(_osLast)">Show ${olderOs} older</button>`;
   el.innerHTML=html;
 }
+let osShowOlder=false, _osLast=[];
 
 async function cancelOpenShift(id, status='open'){
   const msg = status==='claimed'
@@ -2641,6 +2893,12 @@ async function loadAdminSwaps(){
   if(!res?.ok){ el.innerHTML='<div class="empty">Failed to load swaps</div>'; return; }
   const swaps = res.swaps;
   if(!swaps.length){ el.innerHTML='<div class="empty">No swap requests yet</div>'; return; }
+  // Pending ones always, the rest from the last 60 days unless asked for more,
+  // so the list stays short as history builds up.
+  const cutoff = Date.now() - 60*86400000;
+  const recent = swaps.filter(s => s.status==='pending' || new Date(s.created_at).getTime() >= cutoff);
+  const olderCount = swaps.length - recent.length;
+  const list = swapsShowOlder ? swaps : recent;
 
   const STATUS_BADGE = {
     pending:   `<span class="badge" style="background:rgba(245,166,35,.12);color:var(--orange);border:1px solid rgba(245,166,35,.3)">Pending</span>`,
@@ -2649,7 +2907,7 @@ async function loadAdminSwaps(){
     cancelled: `<span class="badge" style="background:var(--bg4);color:var(--muted);border:1px solid var(--border)">Cancelled</span>`,
   };
 
-  el.innerHTML = swaps.map(s => {
+  el.innerHTML = list.map(s => {
     const iDate = s.initiator_date;
     const tDate = s.target_date;
     const canReject = s.status === 'pending' || s.status === 'accepted';
@@ -2673,8 +2931,11 @@ async function loadAdminSwaps(){
         <span>${s.target_name}: <strong style="color:var(--text)">${s.target_location_name}</strong> on ${tDate}</span>
       </div>
     </div>`;
-  }).join('');
+  }).join('') + (!swapsShowOlder && olderCount
+    ? `<button class="btn btn-ghost btn-sm show-older" onclick="swapsShowOlder=true;loadAdminSwaps()">Show ${olderCount} older</button>`
+    : '');
 }
+let swapsShowOlder=false;
 
 async function rejectAdminSwap(id, btn){
   const label = btn.textContent;
@@ -2726,6 +2987,17 @@ async function refreshLeavePendingBadge() {
 // entirely, so they read higher than the employee's own dashboard.
 // KNOWN LIMIT: /api/leave/admin/requests returns at most the 200 newest
 // requests of any type, so very old call-offs drop out once that many exist.
+// Cancelled base-schedule dates, per user: { userId: Set('YYYY-MM-DD') }.
+function setSuppressed(suppRes){
+  allSuppressed = {};
+  if(suppRes?.ok) {
+    for(const row of suppRes.suppressed){
+      if(!allSuppressed[row.user_id]) allSuppressed[row.user_id] = new Set();
+      allSuppressed[row.user_id].add(row.date);
+    }
+  }
+}
+
 function setCallOffs(leaveRes){
   allCallOffs = {};
   if(leaveRes?.ok) {
@@ -2846,13 +3118,13 @@ async function loadLeaveAll() {
       ? `<br><span style="font-size:10px;color:var(--green)">${parseFloat(r.sick_hours_applied).toFixed(2)} sick hrs applied</span>` : '';
 
     return `<tr>
-      <td>${makeAvatar(r.employee_name)} <span style="margin-left:6px;font-weight:600">${r.employee_name}</span></td>
-      <td><span style="font-size:11px;font-family:var(--mono);padding:2px 8px;border-radius:99px;background:rgba(${hexToRgb(color)},.12);color:${color}">${r.type_label}</span></td>
-      <td class="mono">${fmtDate}</td>
-      <td class="mono">${parseFloat(r.hours_requested).toFixed(1)}</td>
-      <td><span style="font-size:11px;font-family:var(--mono);color:${STATUS_COLORS[r.status]||'var(--muted)'}">${r.status}</span>${sickNote}</td>
-      <td class="muted" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${noteOrReason}</td>
-      <td>${actions}</td>
+      <td class="stack-full">${makeAvatar(r.employee_name)} <span style="margin-left:6px;font-weight:600">${r.employee_name}</span></td>
+      <td data-label="Type"><span style="font-size:11px;font-family:var(--mono);padding:2px 8px;border-radius:99px;background:rgba(${hexToRgb(color)},.12);color:${color}">${r.type_label}</span></td>
+      <td class="mono" data-label="Date">${fmtDate}</td>
+      <td class="mono" data-label="Hours">${parseFloat(r.hours_requested).toFixed(1)}</td>
+      <td data-label="Status"><span style="font-size:11px;font-family:var(--mono);color:${STATUS_COLORS[r.status]||'var(--muted)'}">${r.status}</span>${sickNote}</td>
+      <td class="muted stack-full stack-note" data-label="Note" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${noteOrReason}</td>
+      <td class="stack-full">${actions}</td>
     </tr>`;
   }).join('');
 }
