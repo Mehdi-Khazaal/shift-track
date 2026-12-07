@@ -5,6 +5,7 @@ const auth      = require('../middleware/auth');
 const { getUserAnchor, payWeekOf } = require('../utils/ppAnchor');
 const { continuesStretch } = require('../utils/reminderRules');
 const { logNotification, reminderKey, claimReminder, releaseReminder, pushToSubs } = require('../utils/push');
+const { localToUtcMs, localNowMs, isValidZone } = require('../utils/tz');
 
 // GET /api/notifications/vapid-public-key
 router.get('/vapid-public-key', (req, res) => {
@@ -16,13 +17,16 @@ router.post('/subscribe', auth, async (req, res) => {
   const { endpoint, keys, notify_minutes, tz_offset } = req.body;
   if(!endpoint || !keys?.p256dh || !keys?.auth)
     return res.status(400).json({ ok: false, error: 'Invalid subscription' });
+  // The phone's time zone name (e.g. America/New_York), so reminders stay right
+  // across clock changes. Unknown or missing: the server's APP_TIMEZONE is used.
+  const timezone = isValidZone(req.body.timezone) ? req.body.timezone : null;
   try {
     await db.query(
-      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, notify_minutes, tz_offset)
-       VALUES ($1,$2,$3,$4,$5,$6)
+      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, notify_minutes, tz_offset, timezone)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (user_id, endpoint) DO UPDATE
-       SET p256dh=$3, auth=$4, notify_minutes=$5, tz_offset=$6`,
-      [req.userId, endpoint, keys.p256dh, keys.auth, notify_minutes||60, tz_offset??0]
+       SET p256dh=$3, auth=$4, notify_minutes=$5, tz_offset=$6, timezone=COALESCE($7, push_subscriptions.timezone)`,
+      [req.userId, endpoint, keys.p256dh, keys.auth, notify_minutes||60, tz_offset??0, timezone]
     );
     res.json({ ok: true });
   } catch(err) {
@@ -203,11 +207,10 @@ router.post('/send-upcoming', auth, async (req, res) => {
 
     for(const sub of subs.rows) {
       const notifyMs = sub.notify_minutes * 60 * 1000;
-      const tzOffset = Number(sub.tz_offset || 0);
 
+      // Local shift time -> real moment, by time zone name (utils/tz.js).
       const isDue = (dateStr, startTime) => {
-        const shiftTime = new Date(`${dateStr}T${startTime}`);
-        shiftTime.setMinutes(shiftTime.getMinutes() + tzOffset);
+        const shiftTime = new Date(localToUtcMs(dateStr, startTime, sub));
         const notifTime = new Date(shiftTime.getTime() - notifyMs);
         // Past its moment, but the shift itself has not started yet.
         return notifTime <= now && shiftTime > now;
@@ -223,9 +226,9 @@ router.post('/send-upcoming', auth, async (req, res) => {
       });
 
       // Check base schedule shifts in next 14 days
-      const localNowMs = now.getTime() - tzOffset * 60 * 1000;
+      const localNow = localNowMs(now.getTime(), sub);
       for(let dayOffset=0; dayOffset<14; dayOffset++) {
-        const localD = new Date(localNowMs + dayOffset * 86400000);
+        const localD = new Date(localNow + dayOffset * 86400000);
         const dayStr = localD.toISOString().slice(0,10);
         // Week 1/2 from the DATE, like the cron. This used to round the current
         // TIME of day, which in the evening could land on the next day's week

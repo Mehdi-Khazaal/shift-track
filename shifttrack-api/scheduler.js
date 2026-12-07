@@ -6,6 +6,7 @@ const { getPtoAnnualHours, availableHours } = require('./routes/leave');
 const { reminderKey, claimReminder, releaseReminder, pushToSubs, logNotification } = require('./utils/push');
 const { continuesStretch } = require('./utils/reminderRules');
 const travelJob = require('./utils/travelJob');
+const { localToUtcMs, localNowMs } = require('./utils/tz');
 
 function groupBy(arr, key) {
   return arr.reduce((acc, item) => {
@@ -118,13 +119,11 @@ cron.schedule('*/5 * * * *', async () => {
 
       for (const sub of userSubs) {
         const notifyMs = Number(sub.notify_minutes) * 60 * 1000;
-        // tz_offset from getTimezoneOffset(): positive = behind UTC (e.g. Eastern = 240)
-        // UTC = local + tz_offset  =>  add offset to convert stored local time to UTC
-        const tzOffset = Number(sub.tz_offset || 0);
 
+        // Local shift time -> real moment, by time zone name so the clock
+        // change can't shift reminders by an hour (see utils/tz.js).
         const isDue = (dateStr, startTime) => {
-          const shiftTime = new Date(`${dateStr}T${startTime}`);
-          shiftTime.setMinutes(shiftTime.getMinutes() + tzOffset);
+          const shiftTime = new Date(localToUtcMs(dateStr, startTime, sub));
           const notifTime = new Date(shiftTime.getTime() - notifyMs);
           return notifTime >= now.getTime() - windowBackMs
               && notifTime <= now.getTime() + windowFwdMs;
@@ -140,9 +139,9 @@ cron.schedule('*/5 * * * *', async () => {
         }
 
         // Base schedule - check next 14 days in user's local time
-        const localNowMs = now.getTime() - tzOffset * 60 * 1000;
+        const localNow = localNowMs(now.getTime(), sub);
         for (let offset = 0; offset < 14; offset++) {
-          const localD    = new Date(localNowMs + offset * 86400000);
+          const localD    = new Date(localNow + offset * 86400000);
           const dayStr    = localD.toISOString().slice(0, 10);
           const dayOfWeek = localD.getUTCDay();
           const weekNum   = payWeekOf(dayStr, anchorStr);

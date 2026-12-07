@@ -2137,7 +2137,7 @@ async function toggleNotifications(){
     const j=sub.toJSON();
     const res=await apiFetch('/api/notifications/subscribe',{
       method:'POST',
-      body:{endpoint:j.endpoint,keys:j.keys,notify_minutes:minutes,tz_offset:new Date().getTimezoneOffset()}
+      body:{endpoint:j.endpoint,keys:j.keys,notify_minutes:minutes,tz_offset:new Date().getTimezoneOffset(),timezone:deviceTimeZone()}
     });
     if(!res?.ok){ throw new Error(res?.error||'Subscribe failed'); }
     timingRow.style.display='block';
@@ -2154,6 +2154,13 @@ async function toggleNotifications(){
   }
 }
 
+// The phone's time zone name (e.g. "America/New_York"), so the server can work
+// out reminder times correctly across clock changes. The fixed offset sent
+// alongside it used to go stale at the change and make reminders an hour off.
+function deviceTimeZone(){
+  try{ return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; }catch(e){ return ''; }
+}
+
 async function saveNotifMinutes(){
   const minutes=parseInt(document.getElementById('notif-minutes').value)||60;
   try{
@@ -2163,7 +2170,7 @@ async function saveNotifMinutes(){
       const j=sub.toJSON();
       await apiFetch('/api/notifications/subscribe',{
         method:'POST',
-        body:{endpoint:j.endpoint,keys:j.keys,notify_minutes:minutes,tz_offset:new Date().getTimezoneOffset()}
+        body:{endpoint:j.endpoint,keys:j.keys,notify_minutes:minutes,tz_offset:new Date().getTimezoneOffset(),timezone:deviceTimeZone()}
       });
       showToast('Reminder timing updated ✓');
     }

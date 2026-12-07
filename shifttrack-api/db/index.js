@@ -418,6 +418,9 @@ async function migrate() {
     await pool.query(`ALTER TABLE locations ADD COLUMN IF NOT EXISTS gender_type TEXT NOT NULL DEFAULT 'mixed'`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS work_type TEXT NOT NULL DEFAULT 'regular'`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''`);
+    // The phone's time zone name for reminders (utils/tz.js). NULL: the
+    // server's APP_TIMEZONE is used, then the old fixed tz_offset.
+    await pool.query(`ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS timezone TEXT`);
 
     // Drive times between houses (utils/travelJob.js). lat/lng are the map
     // point for `address`; geo_address records WHICH address text they belong
