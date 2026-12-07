@@ -510,6 +510,84 @@ async function focusNowHouse(id){
   focusHouseOn(nowMapState, id);
 }
 
+// ══════════════════════════════
+//  POP-UPS
+// ══════════════════════════════
+// Every pop-up is a .modal-overlay, opened by adding "open". The one opened
+// last sits on top (Assign shift over a person's dashboard, a new region
+// over the house form), Escape closes it with its own close button, and
+// the page behind does not scroll. Pop-ups marked data-backdrop-close (views,
+// not forms) also close on a click outside them.
+let _wrModalZ = 300;
+const _wrModalObserver = new MutationObserver(list => {
+  for (const m of list) {
+    const el = m.target;
+    if (el.classList.contains('open') && !el.dataset.wrOpen) { el.dataset.wrOpen = '1'; el.style.zIndex = String(++_wrModalZ); }
+    else if (!el.classList.contains('open') && el.dataset.wrOpen) { delete el.dataset.wrOpen; el.style.zIndex = ''; }
+  }
+  const anyOpen = !!document.querySelector('.modal-overlay.open');
+  if (!anyOpen) _wrModalZ = 300;
+  document.body.classList.toggle('wr-modal-open', anyOpen);
+});
+function wrWatchModals(){
+  document.querySelectorAll('.modal-overlay').forEach(el => _wrModalObserver.observe(el, { attributes: true, attributeFilter: ['class'] }));
+}
+wrWatchModals();
+const wrTopModal = () => [...document.querySelectorAll('.modal-overlay.open')]
+  .sort((a, b) => (+b.style.zIndex || 0) - (+a.style.zIndex || 0))[0];
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const top = wrTopModal();
+  if (top) { e.preventDefault(); top.querySelector('.wr-mclose')?.click(); }
+});
+document.addEventListener('mousedown', e => {
+  const ov = e.target.classList?.contains('modal-overlay') ? e.target : null;
+  if (ov && ov.hasAttribute('data-backdrop-close') && ov === wrTopModal()) ov.querySelector('.wr-mclose')?.click();
+});
+
+// In-app dialogs, in place of the browser's confirm / prompt / alert.
+//   wrConfirm({ title, body, ok, danger, typeToConfirm }) -> Promise<boolean>
+//   wrPrompt({ title, body, label, value, ok, maxLength })  -> Promise<string|null>
+//   wrAlert({ title, body })                                -> Promise<void>
+// body is plain text (line breaks kept). typeToConfirm: the OK button stays
+// off until that word is typed, for things that can't be undone.
+let _wrDialogDone = null;
+function wrDialog(o){
+  const $ = id => document.getElementById(id);
+  if (_wrDialogDone) _wrDialogDone(null);
+  const mode = o.mode, typed = o.typeToConfirm || '';
+  const field = $('wr-dialog-field'), input = $('wr-dialog-input');
+  const ok = $('wr-dialog-ok'), cancel = $('wr-dialog-cancel');
+  $('wr-dialog-title').textContent = o.title || '';
+  $('wr-dialog-body').textContent = o.body || '';
+  $('wr-dialog-body').hidden = !o.body;
+  field.hidden = !(mode === 'prompt' || typed);
+  $('wr-dialog-label').textContent = typed ? `Type ${typed} to confirm` : (o.label || '');
+  input.value = mode === 'prompt' ? (o.value || '') : '';
+  input.maxLength = o.maxLength || 500;
+  input.rows = mode === 'prompt' ? 3 : 1;
+  input.placeholder = typed || '';
+  ok.textContent = o.ok || 'OK';
+  ok.className = 'wr-btn ' + (o.danger ? 'wr-danger-solid' : 'wr-primary');
+  cancel.hidden = mode === 'alert';
+  const sync = () => { ok.disabled = !!typed && input.value.trim() !== typed; };
+  sync();
+  document.getElementById('wr-dialog').classList.add('open');
+  setTimeout(() => (field.hidden ? ok : input).focus(), 40);
+  return new Promise(resolve => {
+    const no = mode === 'prompt' ? null : false;
+    _wrDialogDone = v => { _wrDialogDone = null; document.getElementById('wr-dialog').classList.remove('open'); resolve(v); };
+    ok.onclick = () => { if (!ok.disabled) _wrDialogDone(mode === 'prompt' ? input.value : true); };
+    cancel.onclick = () => _wrDialogDone(no);
+    $('wr-dialog-x').onclick = () => _wrDialogDone(no);
+    input.oninput = sync;
+    input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ok.click(); } };
+  });
+}
+const wrConfirm = o => wrDialog({ ...o, mode: 'confirm' }).then(v => v === true);
+const wrPrompt  = o => wrDialog({ ...o, mode: 'prompt' }).then(v => typeof v === 'string' ? v : null);
+const wrAlert   = o => wrDialog({ ...o, mode: 'alert' }).then(() => {});
+
 // ── Phone "More" sheet and the "+ New" menu ──
 function toggleMoreMenu(e){
   if(e) e.stopPropagation();
@@ -541,7 +619,7 @@ function newGo(kind){
   else if(kind==='calloff'){ switchTab('leave'); focus('co-user'); }
   else if(kind==='announcement') switchTab('notify');
   else if(kind==='house'){ switchTab('locations'); openLocModal(); }
-  else if(kind==='account'){ switchTab('users'); focus('new-name'); }
+  else if(kind==='account'){ switchTab('users'); openAcctModal(); }
 }
 
 document.addEventListener('click',e=>{
@@ -1142,62 +1220,19 @@ function renderPeopleRoster(){
 
 function renderUsers(){
   const root=document.getElementById('users-grouped-content');
-  // Built once, so typing in the search or the Create Account form is never wiped
-  // by a refresh; after that only the roster is redrawn.
+  // Built once, so typing in the search is never wiped by a refresh; after
+  // that only the roster is redrawn. Adding a person is a pop-up (acct-modal).
   if(!document.getElementById('people-roster')){
     root.innerHTML=`
     <div class="wr-toolbar">
       <div class="wr-chips" id="people-chips" role="tablist" aria-label="Show"></div>
       <input type="search" class="wr-search" placeholder="Search name, email, house…" oninput="onPeopleSearch(this.value)" autocomplete="off" aria-label="Search people"/>
+      <button class="wr-btn wr-primary" onclick="openAcctModal()">＋ Add person</button>
     </div>
-    <div class="admin-users-layout wr-desk">
-      <section class="wr-card users-main" aria-labelledby="people-h">
-        <div class="wr-card-hd"><h2 id="people-h">Roster</h2><span id="people-sum"></span></div>
-        <div id="people-roster" class="wr-desk-list"></div>
-      </section>
-      <aside class="users-side">
-        <section class="wr-card" aria-labelledby="new-acct-h">
-        <div class="wr-card-hd"><h2 id="new-acct-h">Create account</h2></div>
-        <div class="account-card wr-form">
-
-          <div class="form-group"><label>Full name</label><input type="text" id="new-name" placeholder="John Smith"/></div>
-          <div class="form-group"><label>Email</label><input type="email" id="new-email" placeholder="john@email.com"/></div>
-          <div class="form-group"><label>Password</label><input type="password" id="new-pass" placeholder="Temporary password"/></div>
-          <div class="form-grid-compact">
-            <div class="form-group">
-              <label>Position</label>
-              <select id="new-position"><option value="">None</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select>
-            </div>
-            <div class="form-group">
-              <label>Work type</label>
-              <select id="new-work-type"><option value="regular">Regular</option><option value="block">Block (+$0.50/hr base)</option></select>
-            </div>
-            <div class="form-group">
-              <label>Gender</label>
-              <select id="new-gender"><option value="">— Not set —</option><option value="male">Male</option><option value="female">Female</option></select>
-            </div>
-            <div class="form-group">
-              <label>Main Location</label>
-              <select id="new-location"><option value="">None</option></select>
-            </div>
-            <div class="form-group">
-              <label>Hire Date <span style="color:var(--red);font-size:10px">*required</span></label>
-              <input type="date" id="new-hire-date"/>
-            </div>
-            <div class="form-group">
-              <label>Role</label>
-              <select id="new-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select>
-            </div>
-          </div>
-          <div class="account-actions">
-            <button class="btn btn-primary" onclick="createAccount()">Create Account</button>
-            <button class="btn btn-ghost" onclick="clearCreateForm()">Clear</button>
-          </div>
-          <div id="create-result" class="inline-result"></div>
-        </div>
-        </section>
-      </aside>
-    </div>`;
+    <section class="wr-card users-main" aria-labelledby="people-h">
+      <div class="wr-card-hd"><h2 id="people-h">Roster</h2><span id="people-sum"></span></div>
+      <div id="people-roster" class="wr-desk-list"></div>
+    </section>`;
   }
   populateNewLocationSelect();
   renderPeopleRoster();
@@ -1342,7 +1377,7 @@ function renderUserDashboard(){
       :formatPay(s.p);
     return `<tr>
       <td class="mono" data-label="Date" style="white-space:nowrap">${d}${s.isBase?` <span style="font-size:9px;color:var(--dim);font-family:var(--mono);margin-left:4px">base</span>`:''}${pullBadge}</td>
-      <td data-label="Location">${locCell}</td>
+      <td data-label="House">${locCell}</td>
       <td class="mono" data-label="Start">${s.start}</td>
       <td class="mono" data-label="End">${s.end}</td>
       <td class="mono" data-label="Hours">${s.h.toFixed(1)}h${s.otH>0?` <span style="color:var(--orange);font-size:11px">(${s.otH.toFixed(1)}h OT)</span>`:''}${s.holidayHrs>0?` <span style="color:#f472b6;font-size:11px" title="${(s.holidayNames||[]).join(', ')} · 1.5×">(${s.holidayHrs.toFixed(1)}h holiday)</span>`:''}</td>
@@ -1369,10 +1404,10 @@ async function refreshUserShifts(userId){
 async function removeShiftFromDash(id, date, isBase, event){
   if(event) event.stopPropagation();
   const label = new Date(date+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
-  const msg = isBase
-    ? `Cancel the scheduled shift on ${label}?\n\nOnly this date is removed — their recurring schedule stays as it is.`
-    : `Delete the shift on ${label}?\n\nThe employee will be notified.`;
-  if(!confirm(msg)) return;
+  const ok = isBase
+    ? await wrConfirm({ title:`Cancel the shift on ${label}?`, body:'Only this date is removed. Their regular schedule stays as it is.', ok:'Cancel this date', danger:true })
+    : await wrConfirm({ title:`Delete the shift on ${label}?`, body:'The employee will be notified.', ok:'Delete shift', danger:true });
+  if(!ok) return;
 
   if(isBase){
     const res = await apiFetch('/api/admin/suppress-date',{method:'POST',body:{user_id:viewUserId, date}});
@@ -1394,7 +1429,7 @@ function openAssignShiftModal(){
   if(!viewUserId){ showToast('Open an employee first',true); return; }
   const user = allUsers.find(u=>u.id===viewUserId);
   const name = user ? (user.name||user.email.split('@')[0]) : 'employee';
-  document.getElementById('assign-shift-title').textContent = `Assign shift — ${name}`;
+  document.getElementById('assign-shift-title').textContent = `Assign shift · ${name}`;
   const sel = document.getElementById('assign-loc');
   sel.innerHTML = allLocs.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
   if(user?.location_id) sel.value = user.location_id;
@@ -1502,8 +1537,6 @@ function renderUserProfileGrid(leaveBalances=[], leaveRequests=[]){
     <div class="profile-card"><h4>Admin Notes</h4>${adminNotes}</div>`;
 }
 
-document.getElementById('user-dash-modal').addEventListener('click',e=>{ if(e.target===document.getElementById('user-dash-modal')) closeUserDash(); });
-document.getElementById('pull-modal').addEventListener('click',e=>{ if(e.target===document.getElementById('pull-modal')) closePullModal(); });
 
 // ══════════════════════════════
 //  PULL BONUS
@@ -1511,8 +1544,8 @@ document.getElementById('pull-modal').addEventListener('click',e=>{ if(e.target=
 async function openPullModalLegacy(){
   if(!viewUserId) return;
   document.getElementById('edit-pull-id').value='';
-  document.getElementById('pull-modal-title').textContent='Create Pull';
-  document.getElementById('pull-modal-desc').textContent='Pull this employee to a different location for one shift';
+  document.getElementById('pull-modal-title').textContent='Create pull';
+  document.getElementById('pull-modal-desc').textContent='Pull this employee to a different house for one shift.';
   const anchor=new Date(PP_ANCHOR+'T00:00:00');
   const today=new Date(); today.setHours(0,0,0,0);
   const diffDays=Math.round((today-anchor)/86400000);
@@ -1550,7 +1583,7 @@ async function openPullModalLegacy(){
   shiftSel.innerHTML='<option value="">Select a shift…</option>'+
     _pullShiftList.map((s,i)=>`<option value="${i}">${escapeHtml(s.label)}</option>`).join('');
   const locSel=document.getElementById('pull-to-loc-sel');
-  locSel.innerHTML='<option value="">Select destination location…</option>'+
+  locSel.innerHTML='<option value="">Select the house…</option>'+
     allLocs.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
   document.getElementById('pull-has-bonus').checked=true;
   document.getElementById('pull-pay-rate-mode').value='destination';
@@ -1570,7 +1603,7 @@ async function openPullModalLegacy(){
       const el=document.getElementById('pull-result');
       el.textContent=res?.error||'Failed to update pull';
       el.style.display='block';
-      btn.disabled=false; btn.textContent='Save Pull';
+      btn.disabled=false; btn.textContent='Save pull';
     }
     return;
   }
@@ -1587,19 +1620,19 @@ async function openPullModalLegacy(){
       const el=document.getElementById('pull-result');
       el.textContent=res?.error||'Failed to update pull';
       el.style.display='block';
-      btn.disabled=false; btn.textContent='Save Pull';
+      btn.disabled=false; btn.textContent='Save pull';
     }
     return;
   }
-  btn.disabled=false; btn.textContent='Create Pull';
+  btn.disabled=false; btn.textContent='Create pull';
   document.getElementById('pull-modal').classList.add('open');
 }
 
 function openPullModal(){
   if(!viewUserId) return;
   document.getElementById('edit-pull-id').value='';
-  document.getElementById('pull-modal-title').textContent='Create Pull';
-  document.getElementById('pull-modal-desc').textContent='Pull this employee to a different location for one shift';
+  document.getElementById('pull-modal-title').textContent='Create pull';
+  document.getElementById('pull-modal-desc').textContent='Pull this employee to a different house for one shift.';
 
   const anchor=new Date(PP_ANCHOR+'T00:00:00');
   const today=new Date(); today.setHours(0,0,0,0);
@@ -1634,17 +1667,17 @@ function openPullModal(){
 
   const shiftSel=document.getElementById('pull-shift-sel');
   shiftSel.disabled=false;
-  shiftSel.innerHTML='<option value="">Select a shift...</option>'+
+  shiftSel.innerHTML='<option value="">Select a shift…</option>'+
     _pullShiftList.map((s,i)=>`<option value="${i}">${escapeHtml(s.label)}</option>`).join('');
   const locSel=document.getElementById('pull-to-loc-sel');
-  locSel.innerHTML='<option value="">Select destination location...</option>'+
+  locSel.innerHTML='<option value="">Select the house…</option>'+
     allLocs.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
   document.getElementById('pull-has-bonus').checked=true;
   document.getElementById('pull-pay-rate-mode').value='destination';
   document.getElementById('pull-undo-btn').style.display='none';
   document.getElementById('pull-result').style.display='none';
   const btn=document.getElementById('pull-submit-btn');
-  btn.disabled=false; btn.textContent='Create Pull';
+  btn.disabled=false; btn.textContent='Create pull';
   document.getElementById('pull-modal').classList.add('open');
 }
 
@@ -1654,8 +1687,8 @@ function editPull(pullId){
   const p=(_udashPulls||[]).find(x=>x.id===pullId);
   if(!p||p.undone_at) return;
   document.getElementById('edit-pull-id').value=p.id;
-  document.getElementById('pull-modal-title').textContent='Edit Pull';
-  document.getElementById('pull-modal-desc').textContent='Update the destination, bonus, or pay rate for this pull';
+  document.getElementById('pull-modal-title').textContent='Edit pull';
+  document.getElementById('pull-modal-desc').textContent='Change the house, bonus or pay rate for this pull.';
 
   const date=new Date(String(p.pull_date).slice(0,10)+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
   const shiftSel=document.getElementById('pull-shift-sel');
@@ -1664,7 +1697,7 @@ function editPull(pullId){
   shiftSel.disabled=true;
 
   const locSel=document.getElementById('pull-to-loc-sel');
-  locSel.innerHTML='<option value="">Select destination location…</option>'+
+  locSel.innerHTML='<option value="">Select the house…</option>'+
     allLocs.filter(l=>l.id!==p.from_location_id).map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
   locSel.value=p.to_location_id||'';
 
@@ -1673,7 +1706,7 @@ function editPull(pullId){
   document.getElementById('pull-undo-btn').style.display='';
   document.getElementById('pull-result').style.display='none';
   const btn=document.getElementById('pull-submit-btn');
-  btn.disabled=false; btn.textContent='Save Pull';
+  btn.disabled=false; btn.textContent='Save pull';
   document.getElementById('pull-modal').classList.add('open');
 }
 
@@ -1682,7 +1715,7 @@ function onPullShiftChange(){
   if(idx==='') return;
   const shift=_pullShiftList[parseInt(idx)];
   const locSel=document.getElementById('pull-to-loc-sel');
-  locSel.innerHTML='<option value="">Select destination location…</option>'+
+  locSel.innerHTML='<option value="">Select the house…</option>'+
     allLocs.filter(l=>l.id!==shift.locationId).map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
 }
 
@@ -1709,7 +1742,7 @@ async function submitPull(){
       const el=document.getElementById('pull-result');
       el.textContent=res?.error||'Failed to update pull';
       el.style.display='block';
-      btn.disabled=false; btn.textContent='Save Pull';
+      btn.disabled=false; btn.textContent='Save pull';
     }
     return;
   }
@@ -1737,12 +1770,12 @@ async function submitPull(){
     const el=document.getElementById('pull-result');
     el.textContent=res?.error||'Failed to create pull';
     el.style.display='block';
-    btn.disabled=false; btn.textContent='Create Pull';
+    btn.disabled=false; btn.textContent='Create pull';
   }
 }
 
 async function undoPull(pullId){
-  if(!confirm('Undo this pull? The shift will be reverted to its original location.')) return;
+  if(!(await wrConfirm({ title:'Undo this pull?', body:'The shift goes back to its original house.', ok:'Undo pull', danger:true }))) return;
   showToast('Undoing pull…');
   const res=await apiFetch(`/api/pulls/admin/${pullId}`,{method:'DELETE'});
   if(res?.ok){
@@ -1793,7 +1826,7 @@ function renderPullsList(){
     return `<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);${p.undone_at?'opacity:.5':''}">
       <div style="flex:1;min-width:0">
         <div style="font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          ${date} · <span>${p.from_location_name||'Base'}</span><span style="color:var(--muted)">→</span><span>${p.to_location_name||'—'}</span>
+          ${date} · <span>${escapeHtml(p.from_location_name||'Base')}</span><span style="color:var(--muted)">→</span><span>${escapeHtml(p.to_location_name||'—')}</span>
           ${bonusBadge}${rateBadge}${undoneBadge}
         </div>
         <div style="font-size:11px;font-family:var(--mono);color:var(--muted)">${String(p.shift_start||'').slice(0,5)}–${String(p.shift_end||'').slice(0,5)}</div>
@@ -1897,7 +1930,7 @@ async function editShiftNote(shiftId, e){
   e.stopPropagation();
   const shift=Object.values(allShifts).flat().find(s=>s.id===shiftId);
   const current=shift?.adminNotes||'';
-  const note=window.prompt('Admin note for this shift (visible to employee, not editable by them):', current);
+  const note=await wrPrompt({ title:'Note on this shift', body:'The employee can see it but not change it. Leave it empty to remove the note.', label:'Note', value:current, ok:'Save note', maxLength:300 });
   if(note===null) return;
   const data=await apiFetch(`/api/admin/shifts/${shiftId}/notes`,{method:'PATCH',body:{admin_notes:note.trim()}});
   if(data?.ok){
@@ -1941,7 +1974,7 @@ function openEditUserModal(id){
   const u=allUsers.find(u=>u.id===id);
   if(!u) return;
   document.getElementById('edit-user-id').value=id;
-  document.getElementById('edit-user-title').textContent=`Edit — ${u.name||u.email}`;
+  document.getElementById('edit-user-title').textContent=`Edit ${u.name||u.email}`;
   document.getElementById('edit-name').value=u.name||'';
   document.getElementById('edit-email').value=u.email;
   document.getElementById('edit-position').value=u.position||'';
@@ -1983,7 +2016,6 @@ async function saveEditUser(){
   closeEditUserModal(); await loadAll(); showToast('User updated ✓');
 }
 
-document.getElementById('edit-user-modal').addEventListener('click',e=>{ if(e.target===document.getElementById('edit-user-modal')) closeEditUserModal(); });
 
 function toggleUserDetail(id){
   const el=document.getElementById('detail-'+id);
@@ -1991,22 +2023,21 @@ function toggleUserDetail(id){
 }
 
 async function deactivateUser(id,name){
-  if(!confirm(`Deactivate ${name}?\n\nThey will no longer be able to log in, but all their shift history will be preserved.`)) return;
+  if(!(await wrConfirm({ title:`Deactivate ${name}?`, body:'They can no longer sign in. All their shift history is kept, and you can reactivate them later.', ok:'Deactivate', danger:true }))) return;
   const res=await apiFetch(`/api/admin/users/${id}/deactivate`,{method:'PATCH'});
   if(res?.ok){ await loadAll(); showToast('User deactivated'); }
   else showToast(res?.error||'Failed to deactivate',true);
 }
 
 async function reactivateUser(id,name){
-  if(!confirm(`Reactivate ${name}? They will be able to log in again.`)) return;
+  if(!(await wrConfirm({ title:`Reactivate ${name}?`, body:'They will be able to sign in again.', ok:'Reactivate' }))) return;
   const res=await apiFetch(`/api/admin/users/${id}/reactivate`,{method:'PATCH'});
   if(res?.ok){ await loadAll(); showToast('User reactivated'); }
   else showToast(res?.error||'Failed to reactivate',true);
 }
 
 async function permanentDeleteUser(id,name){
-  if(!confirm(`Permanently delete ${name}?\n\nThis will remove their account and ALL shift history. This cannot be undone.`)) return;
-  if(!confirm(`Are you sure? This is irreversible.\n\nType OK to confirm deletion of ${name}.`)) return;
+  if(!(await wrConfirm({ title:`Permanently delete ${name}?`, body:'This removes their account and ALL of their shift history. It cannot be undone.', ok:'Delete forever', danger:true, typeToConfirm:'DELETE' }))) return;
   const res=await apiFetch(`/api/admin/users/${id}`,{method:'DELETE'});
   if(res?.ok){ await loadAll(); showToast(`${name} permanently deleted`); }
   else showToast(res?.error||'Failed to delete',true);
@@ -2204,7 +2235,7 @@ function onLocPosTypeChange(){
 }
 function openLocModal(id=null, presetRegionId=null){
   document.getElementById('loc-edit-id').value=id||'';
-  document.getElementById('loc-modal-title').textContent=id?'Edit Location':'Add Location';
+  document.getElementById('loc-modal-title').textContent=id?'Edit house':'Add house';
   document.getElementById('loc-delete-btn').style.display=id?'block':'none';
   document.querySelectorAll('.csw').forEach(s=>s.classList.remove('selected'));
   document.querySelector('.csw').classList.add('selected');
@@ -2464,17 +2495,17 @@ async function saveLoc(){
 async function deleteLoc(){
   const id=document.getElementById('loc-edit-id').value;
   const name=document.getElementById('loc-name').value.trim()||'this location';
-  if(!confirm(`Delete ${name} permanently?\n\nThis can't be undone. A house that still has shifts or schedules won't be deleted, so nothing is erased by accident.`)) return;
+  if(!(await wrConfirm({ title:`Delete ${name}?`, body:"This can't be undone. A house that still has shifts or schedules won't be deleted, so nothing is erased by accident.", ok:'Delete house', danger:true }))) return;
   const res=await apiFetch(`/api/locations/${id}`,{method:'DELETE'});
   if(res?.ok){ closeLocModal(); await loadAll(); showToast('Location deleted'); }
-  else if(res?.in_use) alert(res.error);
+  else if(res?.in_use) await wrAlert({ title:"This house can't be deleted", body:res.error });
   else showToast(res?.error||'Failed to delete',true);
 }
 
 // ── REGION MODAL ──────────────────────────────────────────────
 function openRegionModal(id=null){
   document.getElementById('region-edit-id').value=id||'';
-  document.getElementById('region-modal-title').textContent=id?'Edit Region':'Add Region';
+  document.getElementById('region-modal-title').textContent=id?'Edit region':'Add region';
   document.getElementById('region-name').value='';
   document.getElementById('region-office-address').value='';
   if(id){
@@ -2487,12 +2518,16 @@ function openRegionModal(id=null){
   document.getElementById('region-modal').classList.add('open');
 }
 
+// "+ New" region from the house form: the region pop-up opens on top, and
+// the house form (with whatever was typed) stays underneath. The new region
+// is then picked in it.
+let _regionForLoc=false;
 function openRegionModalInline(){
-  closeLocModal();
   openRegionModal();
+  _regionForLoc=true;
 }
 
-function closeRegionModal(){ document.getElementById('region-modal').classList.remove('open'); }
+function closeRegionModal(){ _regionForLoc=false; document.getElementById('region-modal').classList.remove('open'); }
 
 async function saveRegion(){
   const name=document.getElementById('region-name').value.trim();
@@ -2502,12 +2537,14 @@ async function saveRegion(){
   const res=await apiFetch(editId?`/api/regions/${editId}`:'/api/regions',
     {method:editId?'PUT':'POST',body:{name,office_address}});
   if(!res?.ok){ showToast(res?.error||'Failed to save region',true); return; }
+  const forLoc=_regionForLoc && !editId && document.getElementById('loc-modal').classList.contains('open');
   closeRegionModal(); await loadAll(); showToast('Region saved');
+  if(forLoc && res.region?.id){
+    const regSel=document.getElementById('loc-region');
+    regSel.innerHTML='<option value="">— None —</option>'+allRegions.map(r=>`<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('');
+    regSel.value=res.region.id;
+  }
 }
-
-// Close modals on backdrop click
-document.getElementById('loc-modal').addEventListener('click',e=>{ if(e.target===document.getElementById('loc-modal')) closeLocModal(); });
-document.getElementById('region-modal').addEventListener('click',e=>{ if(e.target===document.getElementById('region-modal')) closeRegionModal(); });
 
 // ══════════════════════════════
 //  CREATE ACCOUNT
@@ -2530,19 +2567,25 @@ async function createAccount(){
   if(!hire_date){ showToast('Hire date is required',true); return; }
 
   const data=await apiFetch('/api/admin/users',{method:'POST',body:{name,email,password,position,location_id,hire_date,role,work_type,gender}});
-  res.style.display='block';
   if(data?.ok){
-    res.style.color='var(--green)';
-    res.textContent=`✓ Account created for ${email}`;
     adminFireConfetti();
     clearCreateForm();
+    closeAcctModal();
     await loadAll();
     showToast('Account created ✓');
   } else {
-    res.style.color='var(--red)';
-    res.textContent='✗ '+(data?.error||'Failed to create account');
+    res.textContent=data?.error||'Failed to create account';
+    res.style.display='block';
   }
 }
+
+function openAcctModal(){
+  populateNewLocationSelect();
+  const r=document.getElementById('create-result'); r.style.display='none'; r.textContent='';
+  document.getElementById('acct-modal').classList.add('open');
+  setTimeout(()=>document.getElementById('new-name').focus(),60);
+}
+function closeAcctModal(){ document.getElementById('acct-modal').classList.remove('open'); }
 
 function clearCreateForm(){
   ['new-name','new-email','new-pass','new-hire-date'].forEach(id=>document.getElementById(id).value='');
@@ -2564,7 +2607,7 @@ let schedUserId = '';
 
 async function openScheduleModal(userId, userName){
   schedUserId = userId;
-  document.getElementById('sched-modal-title').textContent = `Schedule — ${userName}`;
+  document.getElementById('sched-modal-title').textContent = `Regular schedule · ${userName}`;
   document.getElementById('sched-user-id').value = userId;
   const sel = document.getElementById('sched-loc');
   sel.innerHTML = allLocs.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
@@ -2575,21 +2618,33 @@ async function openScheduleModal(userId, userName){
   document.getElementById('sched-modal').classList.add('open');
 }
 
+// The regular schedule, by week and day, with its total hours.
 async function renderSchedList(){
   const res = await apiFetch(`/api/admin/users/${schedUserId}/schedule`);
   const sched = res?.ok ? res.schedule : [];
   const el = document.getElementById('sched-list');
+  const sum = document.getElementById('sched-sum');
   document.getElementById('sched-clear-btn').style.display = sched.length ? '' : 'none';
-  if(!sched.length){ el.innerHTML='<div class="empty" style="padding:14px">No base shifts yet</div>'; return; }
-  el.innerHTML = sched.map(b=>`
-    <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border)">
-      <div style="width:10px;height:10px;border-radius:2px;background:${b.color};flex-shrink:0"></div>
-      <div style="flex:1;font-size:13px">
-        <span style="font-weight:600">Week ${b.week} · ${DAYS_FULL[b.day_of_week]}</span>
-        <span style="color:var(--muted);font-family:var(--mono);font-size:11px;margin-left:8px">${escapeHtml(b.location_name||'')} · ${b.start_time?.slice(0,5)}–${b.end_time?.slice(0,5)}</span>
-      </div>
-      <button class="btn btn-danger btn-sm" onclick="deleteSchedEntry('${b.id}')">✕</button>
-    </div>`).join('');
+  const hm = t => cmdHM(cmdT2M(t));
+  const len = b => { const m = (cmdT2M(b.end_time) - cmdT2M(b.start_time) + 1440) % 1440 || 1440; return m / 60; };
+  const total = sched.reduce((t, b) => t + len(b), 0);
+  if(sum) sum.textContent = sched.length ? `${sched.length} shift${sched.length===1?'':'s'} · ${+total.toFixed(2)} h every two weeks` : '';
+  if(!sched.length){ el.innerHTML = '<div class="wr-empty">No regular shifts yet. Add the first one above.</div>'; return; }
+  const sorted = [...sched].sort((x, y) => x.week - y.week || x.day_of_week - y.day_of_week || String(x.start_time).localeCompare(String(y.start_time)));
+  el.innerHTML = [1, 2].map(w => {
+    const rows = sorted.filter(b => Number(b.week) === w);
+    const hrs = rows.reduce((t, b) => t + len(b), 0);
+    return `<div class="wr-sched-week"><div class="wr-sched-wk"><b>Week ${w}</b><span>${rows.length ? `${+hrs.toFixed(2)} h` : 'nothing scheduled'}</span></div>${
+      rows.map(b => {
+        const color = /^#[0-9a-f]{3,8}$/i.test(b.color || '') ? b.color : '#5b8fff';
+        return `<div class="wr-sched-row">
+          <span class="wr-sched-day">${DAYS_FULL[b.day_of_week]}</span>
+          <span class="wr-sched-house"><i style="background:${color}"></i>${escapeHtml(b.location_name || '')}</span>
+          <span class="wr-sched-time">${hm(b.start_time)} – ${hm(b.end_time)} <em>${+len(b).toFixed(2)} h</em></span>
+          <button type="button" class="wr-btn wr-sm wr-icon-x" onclick="deleteSchedEntry('${b.id}')" aria-label="Remove this shift" title="Remove">✕</button>
+        </div>`;
+      }).join('')}</div>`;
+  }).join('');
 }
 
 async function addSchedEntry(){
@@ -2619,7 +2674,7 @@ async function deleteSchedEntry(id){
 }
 
 async function clearSchedEntries(){
-  if(!confirm('Clear all base shifts for this employee?')) return;
+  if(!(await wrConfirm({ title:'Clear the whole regular schedule?', body:'Every regular shift for this employee is removed. Shifts they already logged stay.', ok:'Clear schedule', danger:true }))) return;
   const res = await apiFetch(`/api/admin/users/${schedUserId}/schedule`,{method:'DELETE'});
   if(!res?.ok){ showToast('Failed to clear schedule',true); return; }
   await renderSchedList();
@@ -2627,7 +2682,6 @@ async function clearSchedEntries(){
 }
 
 function closeSchedModal(){ document.getElementById('sched-modal').classList.remove('open'); }
-document.getElementById('sched-modal').addEventListener('click',e=>{ if(e.target===document.getElementById('sched-modal')) closeSchedModal(); });
 
 // ══════════════════════════════
 //  MAP HELPER — lets the OS pick the app
@@ -2881,10 +2935,6 @@ function stfDetail(locId, date){
   document.getElementById('staffing-day-modal').classList.add('open');
 }
 
-document.getElementById('staffing-day-modal').addEventListener('click', e => {
-  if(e.target === document.getElementById('staffing-day-modal'))
-    document.getElementById('staffing-day-modal').classList.remove('open');
-});
 
 // Returns array of 7 Date objects for the week containing dateStr (Sun–Sat)
 function weekDatesForDateStr(dateStr){
@@ -3225,10 +3275,10 @@ function osGoForm(){
 
 
 async function cancelOpenShift(id, status='open'){
-  const msg = status==='claimed'
-    ? 'Undo this claimed shift? This will remove it from the employee\'s schedule.'
-    : 'Cancel this open shift?';
-  if(!confirm(msg)) return;
+  const ok = status==='claimed'
+    ? await wrConfirm({ title:'Undo this claimed shift?', body:"It is removed from the employee's schedule.", ok:'Undo', danger:true })
+    : await wrConfirm({ title:'Cancel this open shift?', body:'Staff can no longer claim it.', ok:'Cancel open shift', danger:true });
+  if(!ok) return;
   const data = await apiFetch(`/api/open-shifts/admin/${id}`,{method:'DELETE'});
   if(data?.ok){
     showToast(status==='claimed' ? 'Claimed shift undone' : 'Open shift cancelled');
@@ -3286,7 +3336,7 @@ let swapsShowOlder=false;
 
 async function rejectAdminSwap(id, btn){
   const label = btn.textContent;
-  if(!confirm(`${label} this swap? This cannot be undone.`)) return;
+  if(!(await wrConfirm({ title:`${label} this swap?`, body:'This cannot be undone.', ok:label, danger:true }))) return;
   btn.disabled = true;
   const res = await apiFetch(`/api/admin/swaps/${id}/reject`, { method:'PATCH' });
   if(res?.ok){
@@ -3498,7 +3548,7 @@ async function confirmDenyLeave() {
 }
 
 async function reverseLeave(id, btn) {
-  if (!confirm('Reverse this approval? The hours will be restored to the employee.')) return;
+  if (!(await wrConfirm({ title:'Reverse this approval?', body:'The hours go back to the employee.', ok:'Reverse', danger:true }))) return;
   btn.disabled = true;
   const res = await apiFetch(`/api/leave/requests/${id}/reverse`, { method:'PATCH' });
   if (!res?.ok) { showToast(res?.error || 'Failed to reverse', true); btn.disabled=false; return; }
@@ -3507,7 +3557,7 @@ async function reverseLeave(id, btn) {
 }
 
 async function convertToSick(id, btn) {
-  if (!confirm('Apply available sick time to this call-off?')) return;
+  if (!(await wrConfirm({ title:'Use sick time for this call-off?', body:'Available sick hours are applied to it.', ok:'Use sick time' }))) return;
   btn.disabled = true;
   const res = await apiFetch(`/api/leave/calloff/${id}/convert-sick`, { method:'PATCH' });
   if (!res?.ok) { showToast(res?.error || 'Failed to convert', true); btn.disabled=false; return; }

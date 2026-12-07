@@ -452,223 +452,204 @@
 </div>
 
 <!-- SCHEDULE MODAL -->
-<div class="modal-overlay" id="sched-modal">
-  <div class="modal" style="max-width:560px">
-    <h3 id="sched-modal-title">Manage Schedule</h3>
-    <input type="hidden" id="sched-user-id"/>
-    <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap">
-      <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
-        <label>Week</label>
-        <select id="sched-week"><option value="1">Week 1</option><option value="2">Week 2</option></select>
-      </div>
-      <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
-        <label>Day</label>
-        <select id="sched-day">
-          <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
-          <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option>
-        </select>
-      </div>
-      <div class="form-group" style="flex:1;min-width:120px;margin-bottom:0">
-        <label>Location</label>
-        <select id="sched-loc"></select>
-      </div>
-      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
-        <label>Start</label>
-        <input type="time" id="sched-start" value="07:00"/>
-      </div>
-      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
-        <label>End</label>
-        <input type="time" id="sched-end" value="15:00"/>
-      </div>
+<div class="modal-overlay" id="sched-modal" data-backdrop-close>
+  <div class="modal wr-modal wr-m-lg" role="dialog" aria-modal="true" aria-labelledby="sched-modal-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="sched-modal-title">Regular schedule</h3><p>Repeats every two weeks. It shows on the employee's calendar and counts toward coverage.</p></div>
+      <button type="button" class="wr-mclose" onclick="closeSchedModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <input type="hidden" id="sched-user-id"/>
+      <section class="wr-mgroup">
+        <h4>Add a shift</h4>
+        <div class="wr-fgrid wr-fgrid-sched">
+          <label class="wr-f"><span>Week</span><select id="sched-week"><option value="1">Week 1</option><option value="2">Week 2</option></select></label>
+          <label class="wr-f"><span>Day</span><select id="sched-day">
+            <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
+            <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option>
+          </select></label>
+          <label class="wr-f wr-f-house"><span>House</span><select id="sched-loc"></select></label>
+          <label class="wr-f"><span>Start</span><input type="time" id="sched-start" value="07:00"/></label>
+          <label class="wr-f"><span>End</span><input type="time" id="sched-end" value="15:00"/></label>
+        </div>
+        <div class="wr-mrow-end"><button type="button" class="wr-btn wr-primary" onclick="addSchedEntry()">＋ Add to schedule</button></div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Current schedule <span id="sched-sum"></span></h4>
+        <div id="sched-list" class="wr-sched-list"></div>
+      </section>
     </div>
-    <button class="btn btn-primary btn-sm" onclick="addSchedEntry()" style="margin-bottom:16px">＋ Add shift</button>
-    <div id="sched-list" style="border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;margin-bottom:16px"></div>
-    <div class="modal-footer" style="justify-content:space-between">
-      <button class="btn btn-danger btn-sm" id="sched-clear-btn" onclick="clearSchedEntries()" style="display:none">Clear all</button>
-      <button class="btn btn-ghost" onclick="closeSchedModal()">Done</button>
-    </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-l"><button type="button" class="wr-btn wr-danger" id="sched-clear-btn" onclick="clearSchedEntries()" style="display:none">Clear schedule</button></div>
+      <div class="wr-mfoot-r"><button type="button" class="wr-btn wr-primary" onclick="closeSchedModal()">Done</button></div>
+    </footer>
   </div>
 </div>
 
 <!-- ASSIGN SHIFT MODAL (one-off dated shift for the employee being viewed) -->
 <div class="modal-overlay" id="assign-shift-modal">
-  <div class="modal" style="max-width:520px">
-    <h3 id="assign-shift-title">Assign shift</h3>
-    <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap">
-      <div class="form-group" style="flex:1;min-width:160px;margin-bottom:0">
-        <label>Location</label>
-        <select id="assign-loc"></select>
+  <div class="modal wr-modal wr-m-md" role="dialog" aria-modal="true" aria-labelledby="assign-shift-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="assign-shift-title">Assign shift</h3><p>A one-time shift on a set date.</p></div>
+      <button type="button" class="wr-mclose" onclick="closeAssignShiftModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <div class="wr-fgrid wr-keep2">
+        <label class="wr-f wr-span2"><span>House</span><select id="assign-loc"></select></label>
+        <label class="wr-f wr-span2"><span>Date</span><input type="date" id="assign-date"/></label>
+        <label class="wr-f"><span>Start</span><input type="time" id="assign-start" value="07:00"/></label>
+        <label class="wr-f"><span>End</span><input type="time" id="assign-end" value="15:00"/></label>
+        <label class="wr-f wr-span2"><span>Note <i>optional</i></span><input type="text" id="assign-notes" placeholder="The employee will see this" maxlength="300"/></label>
       </div>
-      <div class="form-group" style="flex:1;min-width:140px;margin-bottom:0">
-        <label>Date</label>
-        <input type="date" id="assign-date"/>
+      <p class="wr-mnote">The employee gets a push notification when you save.</p>
+    </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="closeAssignShiftModal()">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" id="assign-save-btn" onclick="saveAssignedShift()">Assign shift</button>
       </div>
-      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
-        <label>Start</label>
-        <input type="time" id="assign-start" value="07:00"/>
-      </div>
-      <div class="form-group" style="flex:0 0 100px;margin-bottom:0">
-        <label>End</label>
-        <input type="time" id="assign-end" value="15:00"/>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>Notes <span style="color:var(--dim);font-weight:400">(optional)</span></label>
-      <input type="text" id="assign-notes" placeholder="Visible to the employee"/>
-    </div>
-    <div style="font-size:11px;font-family:var(--mono);color:var(--dim);margin-bottom:4px">
-      The employee gets a push notification when this is saved.
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeAssignShiftModal()">Cancel</button>
-      <button class="btn btn-primary" id="assign-save-btn" onclick="saveAssignedShift()">Assign shift</button>
-    </div>
+    </footer>
   </div>
 </div>
 
 <!-- EDIT USER MODAL -->
 <div class="modal-overlay" id="edit-user-modal">
-  <div class="modal" style="max-width:460px">
-    <h3 id="edit-user-title">Edit User</h3>
-    <input type="hidden" id="edit-user-id"/>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <div class="form-group" style="flex:2;min-width:160px"><label>Name</label><input type="text" id="edit-name" placeholder="John Smith"/></div>
-      <div class="form-group" style="flex:1;min-width:120px">
-        <label>Position</label>
-        <select id="edit-position"><option value="">— None —</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select>
+  <div class="modal wr-modal wr-m-md" role="dialog" aria-modal="true" aria-labelledby="edit-user-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="edit-user-title">Edit person</h3><p>Changes apply right away.</p></div>
+      <button type="button" class="wr-mclose" onclick="closeEditUserModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <input type="hidden" id="edit-user-id"/>
+      <section class="wr-mgroup">
+        <h4>Account</h4>
+        <div class="wr-fgrid">
+          <label class="wr-f wr-span2"><span>Full name</span><input type="text" id="edit-name" placeholder="John Smith"/></label>
+          <label class="wr-f"><span>Email</span><input type="email" id="edit-email" placeholder="john@email.com"/></label>
+          <label class="wr-f"><span>New password <i>optional · shown as typed</i></span><input type="text" id="edit-password" placeholder="Leave blank to keep" autocomplete="off"/></label>
+          <label class="wr-f"><span>Role</span><select id="edit-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select></label>
+          <label class="wr-f"><span>Gender</span><select id="edit-gender"><option value="">Not set</option><option value="male">Male</option><option value="female">Female</option></select></label>
+        </div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Work</h4>
+        <div class="wr-fgrid">
+          <label class="wr-f"><span>Position</span><select id="edit-position"><option value="">None</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select></label>
+          <label class="wr-f"><span>Work type</span><select id="edit-work-type"><option value="regular">Regular</option><option value="block">Block (+$0.50/hr base)</option></select></label>
+          <label class="wr-f"><span>Home house <i>optional</i></span><select id="edit-location"><option value="">None</option></select></label>
+          <label class="wr-f"><span>Hire date <i class="req">required</i></span><input type="date" id="edit-hire-date"/></label>
+        </div>
+      </section>
+    </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="closeEditUserModal()">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" onclick="saveEditUser()">Save changes</button>
       </div>
-    </div>
-    <div class="form-group"><label>Email</label><input type="email" id="edit-email" placeholder="john@email.com"/></div>
-    <div class="form-group">
-      <label>Main Location <span style="color:var(--dim);font-size:9px">(optional)</span></label>
-      <select id="edit-location"><option value="">— None —</option></select>
-    </div>
-    <div class="form-group">
-      <label>Role</label>
-      <select id="edit-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select>
-    </div>
-    <div class="form-group">
-      <label>Hire Date <span style="color:var(--red);font-size:10px">*required</span></label>
-      <input type="date" id="edit-hire-date"/>
-    </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <div class="form-group" style="flex:1;min-width:130px">
-        <label>Work type</label>
-        <select id="edit-work-type">
-          <option value="regular">Regular</option>
-          <option value="block">Block (+$0.50/hr base)</option>
-        </select>
-      </div>
-      <div class="form-group" style="flex:1;min-width:130px">
-        <label>Gender</label>
-        <select id="edit-gender">
-          <option value="">— Not set —</option>
-          <option value="male">Male</option>
-          <option value="female">Female</option>
-        </select>
-      </div>
-    </div>
-    <div class="form-group" style="margin-bottom:0">
-      <label>New Password <span style="color:var(--dim);font-size:9px">(leave blank to keep current — shown so you can read it to them)</span></label>
-      <input type="text" id="edit-password" placeholder="Leave blank to keep current" autocomplete="off"/>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeEditUserModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="saveEditUser()">Save Changes</button>
-    </div>
+    </footer>
   </div>
 </div>
 
 <!-- LOCATION MODAL -->
 <div class="modal-overlay" id="loc-modal">
-  <div class="modal" style="max-width:480px">
-    <h3 id="loc-modal-title">Add Location</h3>
-    <input type="hidden" id="loc-edit-id"/>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <div class="form-group" style="flex:2;min-width:160px"><label>Name</label><input type="text" id="loc-name" placeholder="Oakland House"/></div>
-      <div class="form-group" style="flex:1;min-width:140px">
-        <label>Position type</label>
-        <select id="loc-position-type" onchange="onLocPosTypeChange()">
-          <option value="none">None (manual)</option>
-          <option value="tc">TC — $22.25/hr</option>
-          <option value="src">SRC — $22.25/hr</option>
-          <option value="dsp">DSP — $19.25/hr</option>
-        </select>
+  <div class="modal wr-modal wr-m-lg" role="dialog" aria-modal="true" aria-labelledby="loc-modal-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="loc-modal-title">Add house</h3><p>Staff see the address, map pin and phone number in their app.</p></div>
+      <button type="button" class="wr-mclose" onclick="closeLocModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <input type="hidden" id="loc-edit-id"/>
+      <section class="wr-mgroup">
+        <h4>House</h4>
+        <div class="wr-fgrid">
+          <label class="wr-f wr-span2"><span>Name</span><input type="text" id="loc-name" placeholder="Oakland House"/></label>
+          <label class="wr-f"><span>Position type</span><select id="loc-position-type" onchange="onLocPosTypeChange()">
+            <option value="none">None (set the rate)</option>
+            <option value="tc">TC · $22.25/hr</option>
+            <option value="src">SRC · $22.25/hr</option>
+            <option value="dsp">DSP · $19.25/hr</option>
+          </select></label>
+          <label class="wr-f" id="loc-rate-row"><span>Pay rate ($/hr)</span><input type="number" id="loc-rate" step="0.01" min="0" placeholder="15.00"/></label>
+          <label class="wr-f"><span>Gender type</span><select id="loc-gender-type"><option value="mixed">Mixed (both)</option><option value="male">Male only</option><option value="female">Female only</option></select></label>
+          <label class="wr-f"><span>Consumers</span><input type="number" id="loc-consumers" min="0" step="1" placeholder="0"/></label>
+        </div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Who runs it</h4>
+        <div class="wr-fgrid">
+          <div class="wr-f"><span>Region</span><div class="wr-inrow"><select id="loc-region"><option value="">None</option></select><button type="button" class="wr-btn" onclick="openRegionModalInline()">＋ New</button></div></div>
+          <label class="wr-f"><span>Specialist <i>head of the house</i></span><select id="loc-specialist"><option value="">None</option></select></label>
+        </div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Coverage</h4>
+        <div class="wr-switches">
+          <label class="wr-switch"><input type="checkbox" id="loc-247"/><span><b>Staffed 24/7</b><em>Someone should be on shift around the clock.</em></span></label>
+          <label class="wr-switch"><input type="checkbox" id="loc-allapp"/><span><b>All staff use the app</b><em>Turn on once everyone who works here is in the app. With both on, any hour with nobody scheduled shows as a red gap.</em></span></label>
+        </div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Address and map</h4>
+        <div class="wr-f"><span>Address <i>staff get a map link</i></span><div class="wr-addr"><div class="addr-input-row"><input type="text" id="loc-address" placeholder="123 Main St, Town, PA 15201" oninput="onLocAddressInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();findAddressNow();}" autocomplete="off"/><button type="button" class="wr-btn" onclick="findAddressNow()">Find</button></div><div id="loc-address-suggestions" class="addr-suggestions"></div></div></div>
+        <!-- House map pin (Leaflet, loaded on first open). Whatever the search
+             finds, the pin can be dragged or tapped onto the right house. -->
+        <div id="loc-map-group" class="wr-mapgroup" style="display:none">
+          <div class="loc-map-head">
+            <span id="loc-map-hint" class="loc-map-hint"></span>
+            <button type="button" class="wr-btn wr-sm" onclick="locMapUseMyLocation(this)">📍 I'm at the house</button>
+          </div>
+          <div id="loc-map" class="loc-map"></div>
+        </div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Contact and colour</h4>
+        <div class="wr-fgrid">
+          <label class="wr-f"><span>Phone <i>staff get a call link</i></span><input type="tel" id="loc-phone" placeholder="+1 (412) 555-0100"/></label>
+          <div class="wr-f"><span>Colour</span>
+            <div class="wr-swatches" id="loc-colors">
+              <div class="csw selected" style="background:#5b8fff" data-c="#5b8fff" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#2ecc8a" data-c="#2ecc8a" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#f5a623" data-c="#f5a623" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#ff5f6d" data-c="#ff5f6d" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#c77dff" data-c="#c77dff" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#38bdf8" data-c="#38bdf8" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#fb923c" data-c="#fb923c" onclick="pickColor(this)"></div>
+              <div class="csw" style="background:#f472b6" data-c="#f472b6" onclick="pickColor(this)"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-l"><div id="loc-delete-btn" style="display:none"><button type="button" class="wr-btn wr-danger" onclick="deleteLoc()">Delete house</button></div></div>
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="closeLocModal()">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" onclick="saveLoc()">Save house</button>
       </div>
-    </div>
-    <div id="loc-rate-row" class="form-group"><label>Pay rate ($/hr)</label><input type="number" id="loc-rate" step="0.01" min="0" placeholder="15.00"/></div>
-    <div class="form-group">
-      <label>Gender type</label>
-      <select id="loc-gender-type">
-        <option value="mixed">Mixed (both)</option>
-        <option value="male">Male only</option>
-        <option value="female">Female only</option>
-      </select>
-    </div>
-    <div class="form-group wr-switches">
-      <label>Coverage</label>
-      <label class="wr-switch"><input type="checkbox" id="loc-247"/><span><b>Staffed 24/7</b><em>Someone should be on shift around the clock.</em></span></label>
-      <label class="wr-switch"><input type="checkbox" id="loc-allapp"/><span><b>All staff use the app</b><em>Turn on once everyone who works here is in the app. With both on, any hour with nobody scheduled shows as a red gap.</em></span></label>
-    </div>
-    <div class="form-group">
-      <label>Region</label>
-      <div style="display:flex;gap:8px;align-items:center">
-        <select id="loc-region" style="flex:1"><option value="">— None —</option></select>
-        <button type="button" class="btn btn-ghost btn-sm" style="flex-shrink:0;white-space:nowrap" onclick="openRegionModalInline()">＋ New Region</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>Specialist <span style="color:var(--dim);font-size:9px">(head of this location)</span></label>
-      <select id="loc-specialist"><option value="">— None —</option></select>
-    </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <div class="form-group" style="flex:2;min-width:160px"><label>Address <span style="color:var(--dim);font-size:9px">(map link to staff)</span></label><div style="position:relative"><div class="addr-input-row"><input type="text" id="loc-address" placeholder="123 Main St, Town, PA 15201, then Find" oninput="onLocAddressInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();findAddressNow();}" autocomplete="off"/><button type="button" class="btn btn-ghost btn-sm" onclick="findAddressNow()">Find</button></div><div id="loc-address-suggestions" class="addr-suggestions"></div></div></div>
-      <div class="form-group" style="flex:1;min-width:100px"><label>Consumers</label><input type="number" id="loc-consumers" min="0" step="1" placeholder="0"/></div>
-    </div>
-    <!-- House map pin (Leaflet, loaded on first open). Whatever the search
-         finds, the pin can be dragged or tapped onto the right house. -->
-    <div class="form-group" id="loc-map-group" style="display:none">
-      <div class="loc-map-head">
-        <span id="loc-map-hint" class="loc-map-hint"></span>
-        <button type="button" class="btn btn-ghost btn-xs" onclick="locMapUseMyLocation(this)">📍 I'm at the house</button>
-      </div>
-      <div id="loc-map" class="loc-map"></div>
-    </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <div class="form-group" style="flex:1;min-width:160px"><label>Phone <span style="color:var(--dim);font-size:9px">(call link to staff)</span></label><input type="tel" id="loc-phone" placeholder="+1 (412) 555-0100"/></div>
-    </div>
-    <div class="form-group">
-      <label>Color</label>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px" id="loc-colors">
-        <div class="csw selected" style="background:#5b8fff" data-c="#5b8fff" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#2ecc8a" data-c="#2ecc8a" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#f5a623" data-c="#f5a623" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#ff5f6d" data-c="#ff5f6d" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#c77dff" data-c="#c77dff" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#38bdf8" data-c="#38bdf8" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#fb923c" data-c="#fb923c" onclick="pickColor(this)"></div>
-        <div class="csw" style="background:#f472b6" data-c="#f472b6" onclick="pickColor(this)"></div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeLocModal()">Cancel</button>
-      <div id="loc-delete-btn" style="display:none"><button class="btn btn-danger btn-sm" onclick="deleteLoc()">Delete</button></div>
-      <button class="btn btn-primary" onclick="saveLoc()">Save</button>
-    </div>
+    </footer>
   </div>
 </div>
 
 <!-- REGION MODAL -->
 <div class="modal-overlay" id="region-modal">
-  <div class="modal" style="max-width:400px">
-    <h3 id="region-modal-title">Add Region</h3>
-    <input type="hidden" id="region-edit-id"/>
-    <div class="form-group"><label>Region Name</label><input type="text" id="region-name" placeholder="Harmar Region"/></div>
-    <div class="form-group" style="margin-bottom:0"><label>Office Address <span style="color:var(--dim);font-size:9px">(optional)</span></label><input type="text" id="region-office-address" placeholder="100 Region HQ, Pittsburgh, PA"/></div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeRegionModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="saveRegion()">Save Region</button>
+  <div class="modal wr-modal wr-m-sm" role="dialog" aria-modal="true" aria-labelledby="region-modal-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="region-modal-title">Add region</h3><p>Houses are grouped by region across the admin.</p></div>
+      <button type="button" class="wr-mclose" onclick="closeRegionModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <input type="hidden" id="region-edit-id"/>
+      <div class="wr-fgrid wr-fgrid-1">
+        <label class="wr-f"><span>Region name</span><input type="text" id="region-name" placeholder="Harmar Region"/></label>
+        <label class="wr-f"><span>Office address <i>optional</i></span><input type="text" id="region-office-address" placeholder="100 Region HQ, Pittsburgh, PA"/></label>
+      </div>
     </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="closeRegionModal()">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" onclick="saveRegion()">Save region</button>
+      </div>
+    </footer>
   </div>
 </div>
 
@@ -708,110 +689,159 @@
 </style>
 
 <!-- USER DASHBOARD MODAL -->
-<div class="modal-overlay" id="user-dash-modal">
-  <div class="modal" style="max-width:720px;width:100%;max-height:88vh;overflow-y:auto;padding:24px">
-    <div class="udash-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px">
-      <div class="udash-head-id" style="flex:1;min-width:0">
-        <h3 id="udash-name" style="margin-bottom:3px;font-size:20px"></h3>
-        <div id="udash-meta" style="font-size:11px;font-family:var(--mono);color:var(--muted)"></div>
+<div class="modal-overlay" id="user-dash-modal" data-backdrop-close>
+  <div class="modal wr-modal wr-m-xl" role="dialog" aria-modal="true" aria-labelledby="udash-name">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="udash-name"></h3><p id="udash-meta"></p></div>
+      <div class="wr-mhead-act">
+        <button type="button" class="wr-btn wr-sm" onclick="openAssignShiftModal()">＋ Assign shift</button>
+        <button type="button" class="wr-btn wr-sm" onclick="openPullModal()" title="Pull this employee to another house for one shift">⇄ Pull</button>
+        <button type="button" class="wr-btn wr-sm" onclick="exportPayrollPDF()">Export PDF</button>
       </div>
-      <div class="udash-head-actions" style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-ghost btn-sm" onclick="openAssignShiftModal()">+ Assign shift</button>
-        <button class="btn btn-ghost btn-sm" onclick="exportPayrollPDF()">⬇ Export PDF</button>
-        <button class="btn btn-ghost btn-sm" onclick="closeUserDash()">✕ Close</button>
+      <button type="button" class="wr-mclose" onclick="closeUserDash()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <div class="wr-mbar">
+        <span id="udash-period-desc"></span>
+        <div class="wr-stepper">
+          <button type="button" class="wr-btn wr-icon" onclick="changeUDashPP(-1)" aria-label="Previous pay period">‹</button>
+          <span id="udash-pp-label"></span>
+          <button type="button" class="wr-btn wr-icon" onclick="changeUDashPP(1)" aria-label="Next pay period">›</button>
+        </div>
       </div>
-    </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;padding:10px 14px;background:var(--bg3);border-radius:var(--radius-sm)">
-      <div style="font-size:11px;font-family:var(--mono);color:var(--muted)" id="udash-period-desc"></div>
-      <div style="display:flex;align-items:center;gap:8px">
-        <div class="arr-btn" onclick="changeUDashPP(-1)">‹</div>
-        <div id="udash-pp-label" style="font-family:var(--mono);font-size:12px;color:var(--text);min-width:120px;text-align:center"></div>
-        <div class="arr-btn" onclick="changeUDashPP(1)">›</div>
+      <div class="wr-kpis wr-kpis-4 wr-mkpis">
+        <div class="wr-kpi"><span class="k-label">Hours</span><span class="k-val" id="udash-hrs">—</span></div>
+        <div class="wr-kpi is-amber"><span class="k-label">Overtime</span><span class="k-val" id="udash-ot">—</span></div>
+        <div class="wr-kpi is-accent"><span class="k-label">Est. pay</span><span class="k-val" id="udash-pay">—</span></div>
+        <div class="wr-kpi"><span class="k-label">Shifts</span><span class="k-val" id="udash-count">—</span></div>
       </div>
-    </div>
-    <div class="stat-row" style="margin-bottom:16px">
-      <div class="stat-box"><div class="val" id="udash-hrs">—</div><div class="lbl">total hours</div></div>
-      <div class="stat-box orange"><div class="val" id="udash-ot">—</div><div class="lbl">overtime hrs</div></div>
-      <div class="stat-box green"><div class="val" id="udash-pay">—</div><div class="lbl">est. pay</div></div>
-      <div class="stat-box accent"><div class="val" id="udash-count">—</div><div class="lbl">shifts</div></div>
-      <div class="stat-box" style="cursor:pointer;border-style:dashed;opacity:.8" onclick="openPullModal()" title="Create shift pull for this employee">
-        <div class="val" style="font-size:20px;line-height:1.2">＋</div>
-        <div class="lbl">add a pull</div>
+      <div class="tbl-wrap wr-mtable">
+        <table>
+          <thead><tr><th>Date</th><th>House</th><th>Start</th><th>End</th><th>Hours</th><th>Est. pay</th><th style="width:44px"></th></tr></thead>
+          <tbody id="udash-tbody"><tr><td colspan="7" class="empty">No shifts</td></tr></tbody>
+        </table>
       </div>
+      <div id="udash-profile-grid" class="udash-profile-grid"></div>
+      <div id="udash-pulls-section"></div>
     </div>
-    <div class="tbl-wrap">
-      <table>
-        <thead><tr><th>Date</th><th>Location</th><th>Start</th><th>End</th><th>Hours</th><th>Est. Pay</th><th style="width:36px"></th></tr></thead>
-        <tbody id="udash-tbody"><tr><td colspan="7" class="empty">No shifts</td></tr></tbody>
-      </table>
-    </div>
-    <div id="udash-profile-grid" class="udash-profile-grid"></div>
-    <div id="udash-pulls-section"></div>
   </div>
 </div>
 
 <!-- PULL MODAL -->
 <div class="modal-overlay" id="pull-modal">
-  <div class="modal" style="max-width:460px">
-    <input type="hidden" id="edit-pull-id" value=""/>
-    <h3 id="pull-modal-title" style="margin-bottom:4px;font-size:17px">Create Pull</h3>
-    <p id="pull-modal-desc" style="font-size:12px;font-family:var(--mono);color:var(--muted);margin-bottom:20px">Pull this employee to a different location for one shift</p>
-    <div class="form-group">
-      <label>Shift</label>
-      <select id="pull-shift-sel" onchange="onPullShiftChange()">
-        <option value="">Select a shift…</option>
-      </select>
+  <div class="modal wr-modal wr-m-md" role="dialog" aria-modal="true" aria-labelledby="pull-modal-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="pull-modal-title">Create pull</h3><p id="pull-modal-desc">Pull this employee to a different house for one shift.</p></div>
+      <button type="button" class="wr-mclose" onclick="closePullModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <input type="hidden" id="edit-pull-id" value=""/>
+      <div class="wr-fgrid wr-fgrid-1">
+        <label class="wr-f"><span>Shift</span><select id="pull-shift-sel" onchange="onPullShiftChange()"><option value="">Select a shift…</option></select></label>
+        <label class="wr-f"><span>Pull to</span><select id="pull-to-loc-sel"><option value="">Select the house…</option></select></label>
+        <label class="wr-f"><span>Pay rate</span><select id="pull-pay-rate-mode">
+          <option value="destination">The new house's rate</option>
+          <option value="original">Keep their usual house's rate</option>
+        </select></label>
+        <label class="wr-switch"><input type="checkbox" id="pull-has-bonus" checked/><span><b>Add the $50 pull bonus</b><em>Added to their paycheck for this shift.</em></span></label>
+      </div>
+      <div id="pull-result" class="wr-merror" style="display:none"></div>
     </div>
-    <div class="form-group">
-      <label>Pull to Location</label>
-      <select id="pull-to-loc-sel">
-        <option value="">Select destination location…</option>
-      </select>
-    </div>
-    <div class="form-group" style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
-      <input type="checkbox" id="pull-has-bonus" checked style="width:16px;height:16px;cursor:pointer;accent-color:var(--accent)"/>
-      <label for="pull-has-bonus" style="margin-bottom:0;cursor:pointer;font-size:13px">Add $50 pull bonus to paycheck</label>
-    </div>
-    <div class="form-group">
-      <label>Pay Rate</label>
-      <select id="pull-pay-rate-mode">
-        <option value="destination">Use destination location pay rate</option>
-        <option value="original">Keep original location pay rate</option>
-      </select>
-    </div>
-    <div id="pull-result" style="margin-bottom:12px;font-size:12px;font-family:var(--mono);display:none;padding:10px 12px;border-radius:var(--radius-sm);background:rgba(255,95,109,.1);color:var(--red)"></div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" id="pull-undo-btn" onclick="undoPullFromModal()" style="display:none;color:var(--red)">Undo Pull</button>
-      <button class="btn btn-ghost" onclick="closePullModal()">Cancel</button>
-      <button class="btn btn-primary" id="pull-submit-btn" onclick="submitPull()">Create Pull</button>
-    </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-l"><button type="button" class="wr-btn wr-danger" id="pull-undo-btn" onclick="undoPullFromModal()" style="display:none">Undo pull</button></div>
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="closePullModal()">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" id="pull-submit-btn" onclick="submitPull()">Create pull</button>
+      </div>
+    </footer>
   </div>
 </div>
 
 <!-- STAFFING DAY MODAL -->
-<div class="modal-overlay" id="staffing-day-modal">
-  <div class="modal" style="max-width:460px;max-height:80vh;overflow-y:auto">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
-      <h3 id="staffing-day-title" style="margin-bottom:0;font-size:16px"></h3>
-      <button class="btn btn-ghost btn-sm" onclick="document.getElementById('staffing-day-modal').classList.remove('open')">✕</button>
-    </div>
-    <div id="staffing-day-content"></div>
+<div class="modal-overlay" id="staffing-day-modal" data-backdrop-close>
+  <div class="modal wr-modal wr-m-md" role="dialog" aria-modal="true" aria-labelledby="staffing-day-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="staffing-day-title"></h3><p>Who is scheduled, and any time nobody covers.</p></div>
+      <button type="button" class="wr-mclose" onclick="document.getElementById('staffing-day-modal').classList.remove('open')" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody"><div id="staffing-day-content"></div></div>
   </div>
 </div>
 
 <!-- DENY REASON MODAL -->
 <div class="modal-overlay" id="deny-leave-modal">
-  <div class="modal" style="max-width:420px">
-    <h3>Deny Leave Request</h3>
-    <input type="hidden" id="deny-leave-id"/>
-    <div class="form-group" style="margin-bottom:0">
-      <label>Reason for denial <span style="color:var(--red);font-size:10px">*required</span></label>
-      <textarea class="bc-textarea" id="deny-leave-reason" placeholder="Explain why this request is being denied…" maxlength="300" style="min-height:80px"></textarea>
+  <div class="modal wr-modal wr-m-sm" role="dialog" aria-modal="true" aria-labelledby="deny-leave-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="deny-leave-title">Deny leave request</h3><p>The employee sees your reason in their app.</p></div>
+      <button type="button" class="wr-mclose" onclick="document.getElementById('deny-leave-modal').classList.remove('open')" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <input type="hidden" id="deny-leave-id"/>
+      <label class="wr-f"><span>Reason <i class="req">required</i></span><textarea class="bc-textarea" id="deny-leave-reason" placeholder="Explain why this request is being denied…" maxlength="300" rows="4"></textarea></label>
     </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="document.getElementById('deny-leave-modal').classList.remove('open')">Cancel</button>
-      <button class="btn btn-danger" onclick="confirmDenyLeave()">Deny Request</button>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="document.getElementById('deny-leave-modal').classList.remove('open')">Cancel</button>
+        <button type="button" class="wr-btn wr-danger-solid" onclick="confirmDenyLeave()">Deny request</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<div class="modal-overlay" id="acct-modal">
+  <div class="modal wr-modal wr-m-md" role="dialog" aria-modal="true" aria-labelledby="acct-modal-title">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="acct-modal-title">Add person</h3><p>They sign in with this email and password. Read them the password, or have them change it after.</p></div>
+      <button type="button" class="wr-mclose" onclick="closeAcctModal()" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <section class="wr-mgroup">
+        <h4>Account</h4>
+        <div class="wr-fgrid">
+          <label class="wr-f wr-span2"><span>Full name</span><input type="text" id="new-name" placeholder="John Smith"/></label>
+          <label class="wr-f"><span>Email</span><input type="email" id="new-email" placeholder="john@email.com"/></label>
+          <label class="wr-f"><span>Password <i>8+ characters</i></span><input type="text" id="new-pass" placeholder="Temporary password" autocomplete="off"/></label>
+          <label class="wr-f"><span>Role</span><select id="new-role"><option value="user">Employee</option><option value="specialist">Specialist</option><option value="admin">Admin</option></select></label>
+          <label class="wr-f"><span>Gender</span><select id="new-gender"><option value="">Not set</option><option value="male">Male</option><option value="female">Female</option></select></label>
+        </div>
+      </section>
+      <section class="wr-mgroup">
+        <h4>Work</h4>
+        <div class="wr-fgrid">
+          <label class="wr-f"><span>Position</span><select id="new-position"><option value="">None</option><option value="SRC">SRC</option><option value="DSP">DSP</option><option value="PRN">PRN</option></select></label>
+          <label class="wr-f"><span>Work type</span><select id="new-work-type"><option value="regular">Regular</option><option value="block">Block (+$0.50/hr base)</option></select></label>
+          <label class="wr-f"><span>Home house</span><select id="new-location"><option value="">None</option></select></label>
+          <label class="wr-f"><span>Hire date <i class="req">required</i></span><input type="date" id="new-hire-date"/></label>
+        </div>
+      </section>
+      <div id="create-result" class="wr-merror" style="display:none"></div>
     </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-l"><button type="button" class="wr-btn" onclick="clearCreateForm()">Clear</button></div>
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" onclick="closeAcctModal()">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" onclick="createAccount()">Create account</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<div class="modal-overlay" id="wr-dialog">
+  <div class="modal wr-modal wr-m-sm" role="alertdialog" aria-modal="true" aria-labelledby="wr-dialog-title" aria-describedby="wr-dialog-body">
+    <header class="wr-mhead">
+      <div class="wr-mtitle"><h3 id="wr-dialog-title"></h3></div>
+      <button type="button" class="wr-mclose" id="wr-dialog-x" aria-label="Close">✕</button>
+    </header>
+    <div class="wr-mbody">
+      <div id="wr-dialog-body" class="wr-dialog-body"></div>
+      <label class="wr-f" id="wr-dialog-field" hidden><span id="wr-dialog-label"></span><textarea id="wr-dialog-input" rows="3"></textarea></label>
+    </div>
+    <footer class="wr-mfoot">
+      <div class="wr-mfoot-r">
+        <button type="button" class="wr-btn" id="wr-dialog-cancel">Cancel</button>
+        <button type="button" class="wr-btn wr-primary" id="wr-dialog-ok">OK</button>
+      </div>
+    </footer>
   </div>
 </div>
 
